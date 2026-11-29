@@ -129,13 +129,15 @@ common.replay JSONL 로그 → Mac Unity 6000.6.7f1 HDRP 재생 및 3×3 HUD 시
 
 ---
 
-## 5. Module 1 Unity HDRP 3D 장면 및 재생 검증
+## 5. Module 1 Unity HDRP 3D 장면 및 실제 서버 로그 재생 검증
 
 - **에셋 복원 및 V01/V02 검증**: 메인 작업 공간에서 제공 8개 `.unitypackage`를 `AssetRestorer.RestoreAllPackages`로 복원하고 `SceneValidator.ValidateAll`을 실행한 결과 **`passed: true, error_count: 0`**을 확인하였다.
   - V01 최소 객체 수(역할 중복 0건): 승객 `5`, 택시 `3`, 일반 차량 `20` (`porter_truck` 5, `sportage_suv` 5, `kenney_sedan` 5, `kenney_van` 5), 자율주행 `1`, 장애물 `2`.
   - 단일 상태 관리: 비-Kinematic `Rigidbody` 0건, Missing Script 0건, 오류 셰이더 0건.
-- **실제 서버 폐루프 Replay 로그 호환성**: 서버에서 생성된 9개 대표 Replay JSONL(`concentrated_demand`, `normal`, `rain` × A/B/C, seed `101`) 모두 `schema_version=1.0.0`, `city_config_hash=808f9a6f...`, `is_test_fixture=false` 계약을 준수하며 `common.replay.load_replay_log` 왕복 검증을 통과하였다.
-- **Mac Metal GPU HDRP 화면 캡처**: `-nographics` 미사용 환경에서 `SceneValidator.CaptureVerificationScreenshots` 실행으로 4종 HDRP 화면(도시 개요, 승차/인센티브 HUD, 도로 근접 V01 객체, 누락 로그 오류 배너)을 검증하였다.
+- **실제 서버 폐루프 Replay 로그 Mac Metal GPU HDRP 재생 검증 (V13)**:
+  - `-nographics` 미사용 환경에서 `SceneValidator.CaptureVerificationScreenshots -replayLog outputs/server/experiments/replays/concentrated_demand_C_dynamic_incentive_s101.jsonl -screenshotOutDir outputs/server/unity_real_replay`를 실행하여 실제 서버 로그(`run_id=g4_exp_concentrated_demand_medium_t3_C_s101`, `policy_name=C_dynamic_incentive`, `is_test_fixture=false`, `1,801` frames, `replay_log_sha256=33c6d31c...`)의 실제 Metal GPU HDRP 렌더링 및 `capture_manifest.json` 생성을 완료하였다.
+  - 캡처 화면 4종: `01_city_overview_frame0.png` (`tick=0`, SHA-256 `8b119a7c...`), `02_city_active_frame.png` (`frame_index=270`, `tick=270`, `2026-05-01T18:04:30+09:00`, 활성 운행·재배치·인센티브 HUD, SHA-256 `6ff07a1c...`), `03_street_closeup_v01.png` (SHA-256 `a7616f00...`), `04_error_banner_missing_log.png` (SHA-256 `0f646387...`).
+- **공간 계약 경계 정밀도 보강 (T-02)**: `common/spatial.py`에 `1e-6m` 경계 왕복 오차 클램프(`_BOUNDARY_EPS_M`)를 적용하여 4개 도시 경계선(`x=0, x=300, z=0, z=300`)의 `unity_to_latlon` → `latlon_to_zone_via_geohash` 왕복 부동소수점 오차(`+3.58e-10m`)를 안전하게 처리하고, 실제 도시 밖 좌표(`±0.01m`)는 계속 `OutOfCityError`를 발생시키도록 회귀 테스트를 추가하였다.
 
 ---
 
