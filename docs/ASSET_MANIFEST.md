@@ -63,10 +63,16 @@
 3. HDRP Lit 머티리얼로 변환해 분홍색(Missing/Incompatible Shader)이 없음을 확인하고, 프리팹과 `.meta`(GUID)를 `module1_simulation/unity/Assets/ThirdParty/KenneyCarKit/`에 고정한다.
 4. 오프라인 환경으로 외부 다운로드가 불가한 경우에만, W3가 서로 다른 기하 구조(세단형 3-box vs 박스형 밴/미니버스)의 고유 메쉬 2종을 CC0/자체 제작 에셋으로 생성해 동일 경로·해시·GUID를 본 문서에 기록하고 Coordinator 승인을 받는다.
 
-| 추가 에셋 파일 | 출처 / 라이선스 | SHA-256 (W3 복원 시 기록) | Unity GUID (W3 복원 시 기록) | 스케일 / 전방 축 |
+| 추가 에셋 파일 | 출처 / 라이선스 | SHA-256 (W3 복원 완료) | Unity GUID (W3 복원 완료) | 스케일 / 전방 축 |
 |---|---|---|---|---|
-| `sedan.fbx` (`kenney_sedan`) | Kenney Car Kit / CC0 1.0 | `PENDING_W3_IMPORT` | `PENDING_W3_IMPORT` | `PENDING_W3_IMPORT` |
-| `van.fbx` (`kenney_van`) | Kenney Car Kit / CC0 1.0 | `PENDING_W3_IMPORT` | `PENDING_W3_IMPORT` | `PENDING_W3_IMPORT` |
+| `sedan.fbx` (`kenney_sedan`) | Kenney Car Kit 3.1 (`https://kenney.nl/assets/car-kit`, `kenney_car-kit.zip` SHA-256 `fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4`) / CC0 1.0 (`License.txt` SHA-256 `c33b7f6453d134deae7b1b8493717d9ccfa754c25ab97f6de89b88f8fda19b00`) | `0affa82e6b09440844b2d69dfccfa1ec962e5915b08c2740efe9abe3964ac579` | FBX: `f608e841a5da44e41b977d2d77ad3306` / Prefab (`KenneySedan.prefab`): `f855787820e104363b778c7fd3ae465e` | `scaleFactor=1.706`, 최종 `(2.56m, 2.22m, 4.35m)`, `+Z` 전방 / `+Y` 상방, `HDRP/Lit` (`KenneyCarKit_HDRP.mat` + `colormap.png` SHA-256 `f3622a03a20c6696065cae9cbe391351be873508af190c2ebd1d420c055787a5`) |
+| `van.fbx` (`kenney_van`) | Kenney Car Kit 3.1 / CC0 1.0 | `0717a81e7770300e96faa0a52910bea287f591ec8d0b956667f74819c5df0bbb` | FBX: `fe61426c6e9504f9785560fe55f717cd` / Prefab (`KenneyVan.prefab`): `9dd6adae2212d4c52990700ccf09d0f3` | `scaleFactor=1.691`, 최종 `(2.54m, 2.28m, 4.65m)`, `+Z` 전방 / `+Y` 상방, `HDRP/Lit` (`KenneyCarKit_HDRP.mat`) |
+
+### W3 HDRP 검증 결과 (2026-11-29)
+
+- **HDRP 파이프라인**: `com.unity.render-pipelines.high-definition` `17.6.0`, `com.unity.ugui` `2.6.0`, `PlayerSettings.colorSpace = Linear`, `Assets/Settings/HDRenderPipelineAsset.asset` (GUID `3213acf450a9846e39bb49f05cd813f1`).
+- **제공 원본 `.unitypackage` 8개 호환성**: Unity `6000.6.7f1` HDRP에서 전 패키지 임포트, `HDRP/Lit` 셰이더, `carwheel_move_1.anim`·`kickboard_fall_1.anim` 및 `street_main_1.prefab` (`missingScripts=0`, `renderers=6802`) 정상 확인. (`obs_car_1`/`obs_car_2`는 FBX `-90° X` 로컬 회전을 유지해 도로면에 수직 정렬.)
+- **자동 검증 (`SceneValidator.ValidateAll`)**: `error_count=0`, 승객 `5` · 택시 `3` · 일반차량 `20` (`porter_truck` 5, `sportage_suv` 5, `kenney_sedan` 5, `kenney_van` 5) · 자율주행 `1` · 장애물 `2`, 역할 중복 0건, 비-Kinematic `Rigidbody` 0건, 누락 스크립트/오류 셰이더 0건.
 
 ---
 
