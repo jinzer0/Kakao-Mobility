@@ -41,7 +41,12 @@ ScenarioName = Literal[
     "unannounced_event",
     "obstacle",
 ]
-PolicyName = Literal["A_baseline", "B_reposition_zero_bonus", "C_dynamic_incentive"]
+PolicyName = Literal[
+    "A_baseline",
+    "B_reposition_zero_bonus",
+    "C_dynamic_incentive",
+    "D_rl_value_dispatch",
+]
 
 
 @dataclass(frozen=True)
@@ -302,12 +307,14 @@ def run_closed_loop(
     calls: Sequence[CallRecord] | None = None,
     replay_output_path: Path | str | None = None,
     history_builder: Any | None = None,
+    rl_checkpoint_dir: Path | str | None = None,
+    value_network: Any | None = None,
 ) -> SimulationRunResult:
     """Run a full closed-loop TrafficWorld + ForecastProvider + DispatchPolicy simulation.
 
     Supports any ForecastProvider (W1 real LSTM/GRU or fixture provider).
     Shares identical exogenous calls, fleet initial positions, obstacles, and KeyedRandomContext
-    across Policy A, B, and C.
+    across Policy A, B, C, and D.
     """
     cfg = dispatch_config or DispatchConfig()
     road_graph = RoadGraph(city_config)
@@ -344,7 +351,14 @@ def run_closed_loop(
         engine_config=engine_cfg,
     )
     blocked = fully_blocked_edges(road_graph, list(scenario.obstacles))
-    policy = build_policy(policy_name, city_config, cfg, blocked_edges=blocked)
+    policy = build_policy(
+        policy_name,
+        city_config,
+        cfg,
+        blocked_edges=blocked,
+        rl_checkpoint_dir=rl_checkpoint_dir,
+        value_network=value_network,
+    )
     provider: ForecastProvider = forecast_provider or ScenarioForecastProvider(scenario)
     rng_ctx = KeyedRandomContext(master_seed=master_seed)
 
@@ -441,6 +455,8 @@ def run_benchmark_suite(
     forecast_provider_factory: Any | None = None,
     sensitivity_levels: Sequence[SensitivityLevel] | None = None,
     output_dir: Path | str | None = None,
+    rl_checkpoint_dir: Path | str | None = None,
+    value_network: Any | None = None,
 ) -> BenchmarkSuiteResult:
     """Run paired multi-seed experiments for Coordinator/W2 G3/G4 evaluation."""
     cfg = dispatch_config or DispatchConfig()
@@ -481,6 +497,8 @@ def run_benchmark_suite(
                         forecast_provider=provider,
                         calls=calls,
                         replay_output_path=replay_p,
+                        rl_checkpoint_dir=rl_checkpoint_dir,
+                        value_network=value_network,
                     )
                     suite.runs.append(res)
                     by_policy[pol].append(res.kpis)

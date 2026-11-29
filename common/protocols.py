@@ -266,7 +266,12 @@ class PolicyProposal(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    policy_name: Literal["A_baseline", "B_reposition_zero_bonus", "C_dynamic_incentive"]
+    policy_name: Literal[
+        "A_baseline",
+        "B_reposition_zero_bonus",
+        "C_dynamic_incentive",
+        "D_rl_value_dispatch",
+    ]
     tick: int = Field(ge=0)
     timestamp: str
     assignments: list[DispatchAssignment] = Field(default_factory=list)

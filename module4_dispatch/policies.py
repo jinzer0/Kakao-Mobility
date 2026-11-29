@@ -1,4 +1,4 @@
-"""DispatchPolicy implementations: Policy A (baseline), B (reposition), C (dynamic incentive)."""
+"""DispatchPolicy implementations: Policies A (baseline), B (repo), C (incentive), D (RL)."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from module4_dispatch.imbalance import compute_zone_pressure
 from module4_dispatch.incentives import allocate_round_incentives, compute_zone_incentives
 from module4_dispatch.matching import match_waiting_calls
 from module4_dispatch.reposition import plan_repositions
+from module4_dispatch.rl_value import RLValueConfig, RLValueDispatchPolicy, ZoneValueNetwork
 from module4_dispatch.supply import SupplyDemandEstimate, estimate_supply_and_demand
 
 
@@ -143,6 +144,7 @@ class DispatchConfig(BaseModel):
     driver_response: DriverResponseSettings = Field(default_factory=DriverResponseSettings)
     economics: EconomicsConfig = Field(default_factory=EconomicsConfig)
     experiment: ExperimentConfig = Field(default_factory=ExperimentConfig)
+    rl_value: RLValueConfig = Field(default_factory=RLValueConfig)
 
 
 def load_dispatch_config(path: Path | str = "configs/dispatch.yaml") -> DispatchConfig:
@@ -379,13 +381,25 @@ class DynamicIncentivePolicy(_PredictiveRepositionPolicyBase):
 
 
 def build_policy(
-    policy_name: Literal["A_baseline", "B_reposition_zero_bonus", "C_dynamic_incentive"],
+    policy_name: Literal[
+        "A_baseline",
+        "B_reposition_zero_bonus",
+        "C_dynamic_incentive",
+        "D_rl_value_dispatch",
+    ],
     city_config: CityConfig,
     dispatch_config: DispatchConfig | None = None,
     *,
     blocked_edges: set[str] | None = None,
-) -> BaselineDispatchPolicy | PredictiveRepositionZeroBonusPolicy | DynamicIncentivePolicy:
-    """Factory creating Policy A, B, or C from canonical policy name."""
+    rl_checkpoint_dir: Path | str | None = None,
+    value_network: ZoneValueNetwork | None = None,
+) -> (
+    BaselineDispatchPolicy
+    | PredictiveRepositionZeroBonusPolicy
+    | DynamicIncentivePolicy
+    | RLValueDispatchPolicy
+):
+    """Factory creating Policy A, B, C, or D from canonical policy name."""
     if policy_name == "A_baseline":
         return BaselineDispatchPolicy(city_config, dispatch_config, blocked_edges=blocked_edges)
     if policy_name == "B_reposition_zero_bonus":
@@ -394,4 +408,12 @@ def build_policy(
         )
     if policy_name == "C_dynamic_incentive":
         return DynamicIncentivePolicy(city_config, dispatch_config, blocked_edges=blocked_edges)
+    if policy_name == "D_rl_value_dispatch":
+        return RLValueDispatchPolicy(
+            city_config,
+            dispatch_config,
+            blocked_edges=blocked_edges,
+            value_network=value_network,
+            rl_checkpoint_dir=rl_checkpoint_dir,
+        )
     raise ValueError(f"Unknown policy_name: {policy_name!r}")
