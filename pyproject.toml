@@ -52,6 +52,7 @@ exclude = [
     "Sample",
     "outputs",
     "module1_simulation/unity",
+    "*.ipynb",
 ]
 
 [tool.ruff.lint]
