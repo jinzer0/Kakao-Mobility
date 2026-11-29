@@ -1,0 +1,91 @@
+{
+  "expected_assignments": 0,
+  "expected_rule": "queue_until_supply",
+  "is_test_fixture": true,
+  "snapshot": {
+    "city_config_hash": "808f9a6f944616a12df25d684808118f1f18b0b07c6fd274ba972decce0e9b83",
+    "remaining_budget": 100.0,
+    "reserved_budget": 0.0,
+    "run_id": "fixture_empty_supply",
+    "tick": 10,
+    "timestamp": "2026-05-01T18:00:10+09:00",
+    "vehicles": [
+      {
+        "assigned_call_id": "call_busy_001",
+        "available_at_tick": 120,
+        "body_type": "sonata_taxi",
+        "cooldown_until_tick": 0,
+        "edge_id": "E_N1_0_to_N1_1",
+        "heading_deg": 90.0,
+        "offset_m": 20.0,
+        "reposition_target_zone": null,
+        "role": "taxi",
+        "speed_mps": 10.0,
+        "status": "occupied",
+        "vehicle_id": "taxi_01",
+        "x_m": 20.0,
+        "z_m": 100.0,
+        "zone_id": "(1,0)"
+      },
+      {
+        "assigned_call_id": "call_busy_002",
+        "available_at_tick": 120,
+        "body_type": "sonata_taxi",
+        "cooldown_until_tick": 0,
+        "edge_id": "E_N1_0_to_N1_1",
+        "heading_deg": 90.0,
+        "offset_m": 40.0,
+        "reposition_target_zone": null,
+        "role": "taxi",
+        "speed_mps": 10.0,
+        "status": "occupied",
+        "vehicle_id": "taxi_02",
+        "x_m": 40.0,
+        "z_m": 100.0,
+        "zone_id": "(1,0)"
+      },
+      {
+        "assigned_call_id": "call_busy_003",
+        "available_at_tick": 120,
+        "body_type": "sonata_taxi",
+        "cooldown_until_tick": 0,
+        "edge_id": "E_N1_0_to_N1_1",
+        "heading_deg": 90.0,
+        "offset_m": 60.0,
+        "reposition_target_zone": null,
+        "role": "taxi",
+        "speed_mps": 10.0,
+        "status": "occupied",
+        "vehicle_id": "taxi_03",
+        "x_m": 60.0,
+        "z_m": 100.0,
+        "zone_id": "(1,0)"
+      }
+    ],
+    "waiting_call_ids": [
+      "call_fixture_001"
+    ]
+  },
+  "waiting_calls": [
+    {
+      "call_id": "call_fixture_001",
+      "dest_geohash": "wydm6ds",
+      "dest_lat": 37.500152495765306,
+      "dest_lon": 127.03043056786854,
+      "dest_x_m": 250.0,
+      "dest_z_m": 250.0,
+      "dest_zone_id": "(2,2)",
+      "is_synthetic": true,
+      "is_test_fixture": true,
+      "max_wait_s": 600,
+      "origin_geohash": "wydm6de",
+      "origin_lat": 37.499251497459184,
+      "origin_lon": 127.02929834072113,
+      "origin_x_m": 150.0,
+      "origin_z_m": 150.0,
+      "origin_zone_id": "(1,1)",
+      "requested_at": "2026-05-01T18:00:00+09:00",
+      "seed": 42
+    }
+  ]
+}

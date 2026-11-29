@@ -1,0 +1,124 @@
+{
+  "expected_max_incentive_amount": 0.0,
+  "expected_rule": "skip_incentive_on_zero_budget",
+  "forecast": {
+    "data_version": "fixture_data_v0",
+    "feature_schema_hash": "6e02e95866325edae13dcb6df0b887af5768a5210b5e19e8eb017829250b5c74",
+    "is_test_fixture": true,
+    "issued_at": [
+      "2026-05-01T18:00:00+09:00"
+    ],
+    "model_version": "fixture_dummy_v0",
+    "predictions": [
+      [
+        [
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0,
+          7.0,
+          8.0,
+          9.0
+        ],
+        [
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0,
+          7.0,
+          8.0,
+          9.0
+        ],
+        [
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0,
+          7.0,
+          8.0,
+          9.0
+        ],
+        [
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0,
+          7.0,
+          8.0,
+          9.0
+        ],
+        [
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0,
+          7.0,
+          8.0,
+          9.0
+        ],
+        [
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0,
+          7.0,
+          8.0,
+          9.0
+        ]
+      ]
+    ],
+    "step_s": 300,
+    "zone_order": [
+      "(0,0)",
+      "(0,1)",
+      "(0,2)",
+      "(1,0)",
+      "(1,1)",
+      "(1,2)",
+      "(2,0)",
+      "(2,1)",
+      "(2,2)"
+    ]
+  },
+  "is_test_fixture": true,
+  "snapshot": {
+    "city_config_hash": "808f9a6f944616a12df25d684808118f1f18b0b07c6fd274ba972decce0e9b83",
+    "remaining_budget": 0.0,
+    "reserved_budget": 0.0,
+    "run_id": "fixture_zero_budget",
+    "tick": 300,
+    "timestamp": "2026-05-01T18:05:00+09:00",
+    "vehicles": [
+      {
+        "assigned_call_id": null,
+        "available_at_tick": null,
+        "body_type": "sonata_taxi",
+        "cooldown_until_tick": 0,
+        "edge_id": "E_N0_0_to_N0_1",
+        "heading_deg": 90.0,
+        "offset_m": 50.0,
+        "reposition_target_zone": null,
+        "role": "taxi",
+        "speed_mps": 0.0,
+        "status": "idle",
+        "vehicle_id": "taxi_01",
+        "x_m": 50.0,
+        "z_m": 0.0,
+        "zone_id": "(0,0)"
+      }
+    ],
+    "waiting_call_ids": []
+  }
+}

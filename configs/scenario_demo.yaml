@@ -1,0 +1,75 @@
+schema_version: "1.0.0"
+scenario_name: "demo_minimum_city_3x3"
+description: >
+  Minimum 3x3 Digital Twin scene configuration satisfying V01:
+  5 passengers, 3 taxis, 4 distinct general vehicle types x 5 each (20 total),
+  1 autonomous-role vehicle (counted separately), and 2 obstacles.
+is_test_fixture: false
+timezone: "Asia/Seoul"
+start_time: "2026-05-01T18:00:00+09:00"
+duration_s: 1800
+tick_duration_s: 1
+master_seed: 20260501
+
+minimum_entities:
+  passengers: 5
+  taxis: 3
+  general_vehicles:
+    total: 20
+    per_body_type:
+      porter_truck: 5
+      sportage_suv: 5
+      kenney_sedan: 5
+      kenney_van: 5
+  autonomous_vehicles: 1
+  obstacles: 2
+
+vehicles:
+  taxis:
+    - vehicle_id: "taxi_01"
+      body_type: "sonata_taxi"
+      role: "taxi"
+      start_node: "N_1_1"
+    - vehicle_id: "taxi_02"
+      body_type: "sonata_taxi"
+      role: "taxi"
+      start_node: "N_0_2"
+    - vehicle_id: "taxi_03"
+      body_type: "sonata_taxi"
+      role: "taxi"
+      start_node: "N_2_0"
+  autonomous:
+    - vehicle_id: "av_01"
+      body_type: "sportage_suv"
+      role: "autonomous"
+      start_node: "N_1_2"
+      route_nodes: ["N_1_2", "N_2_2", "N_2_1", "N_1_1", "N_1_2"]
+
+obstacles:
+  - obstacle_id: "obs_01"
+    asset_type: "obs_kickboard"
+    edge_id: "E_N1_0_to_N1_1"
+    offset_m: 45.0
+    lane_index: 0
+    length_m: 4.0
+    blocks_lane: true
+  - obstacle_id: "obs_02"
+    asset_type: "road_cone_barrier"
+    edge_id: "E_N2_2_to_N1_2"
+    offset_m: 55.0
+    lane_index: 0
+    length_m: 5.0
+    blocks_lane: true
+
+passenger_pool:
+  initial_visible_count: 5
+  max_wait_s: 600
+  pickup_dwell_s: 10
+  dropoff_dwell_s: 8
+
+demand_scaling:
+  mode: "demo_small_fleet"
+  scale_factor_from_training: 0.05
+  note: >
+    Training dataset models full 18-week city demand; demo_small_fleet scales
+    request rate explicitly for 3-taxi visibility without altering model schema.

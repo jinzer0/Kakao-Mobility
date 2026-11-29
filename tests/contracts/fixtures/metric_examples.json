@@ -1,0 +1,81 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "mae": 1.0,
+        "mape": 0.25,
+        "mape_valid_ratio": 1.0,
+        "n_mape_valid": 4,
+        "n_total": 4,
+        "rmse": 1.224744871391589,
+        "wape": 0.2,
+        "zero_actual_count": 0,
+        "zero_actual_ratio": 0.0
+      },
+      "name": "all_positive",
+      "y_pred": [
+        1.0,
+        5.0,
+        6.0,
+        10.0
+      ],
+      "y_true": [
+        2.0,
+        4.0,
+        6.0,
+        8.0
+      ]
+    },
+    {
+      "expected": {
+        "mae": 1.0,
+        "mape": 0.5,
+        "mape_valid_ratio": 0.5,
+        "n_mape_valid": 2,
+        "n_total": 4,
+        "rmse": 1.224744871391589,
+        "wape": 0.6666666666666666,
+        "zero_actual_count": 2,
+        "zero_actual_ratio": 0.5
+      },
+      "name": "partial_zeros",
+      "y_pred": [
+        1.0,
+        3.0,
+        0.0,
+        2.0
+      ],
+      "y_true": [
+        0.0,
+        2.0,
+        0.0,
+        4.0
+      ]
+    },
+    {
+      "expected": {
+        "mae": 1.0,
+        "mape": null,
+        "mape_valid_ratio": 0.0,
+        "n_mape_valid": 0,
+        "n_total": 3,
+        "rmse": 1.2909944487358056,
+        "wape": null,
+        "zero_actual_count": 3,
+        "zero_actual_ratio": 1.0
+      },
+      "name": "all_zeros_denom_zero",
+      "y_pred": [
+        0.0,
+        1.0,
+        2.0
+      ],
+      "y_true": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "is_test_fixture": true
+}

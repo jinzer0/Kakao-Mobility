@@ -1,0 +1,21 @@
+{
+  "city_config_hash": "808f9a6f944616a12df25d684808118f1f18b0b07c6fd274ba972decce0e9b83",
+  "edge_id": "E_N1_0_to_N1_1",
+  "expected_rule": "wait_at_stop_line",
+  "expected_speed_mps": 0.0,
+  "expected_stopped_offset_m": 92.0,
+  "fixture_name": "red_light_wait",
+  "initial_offset_m": 88.0,
+  "is_test_fixture": true,
+  "node_id": "N_1_1",
+  "signal_id": "SIG_N_1_1",
+  "signal_state": {
+    "ew_state": "red",
+    "ns_state": "green",
+    "remaining_s": 22
+  },
+  "stop_line_offset_m": 92.0,
+  "tick": 35,
+  "timestamp": "2026-05-01T18:00:35+09:00",
+  "vehicle_id": "taxi_01"
+}

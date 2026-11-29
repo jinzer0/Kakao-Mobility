@@ -1,0 +1,20 @@
+{
+  "call_id": "call_fixture_001",
+  "dest_geohash": "wydm6ds",
+  "dest_lat": 37.500152495765306,
+  "dest_lon": 127.03043056786854,
+  "dest_x_m": 250.0,
+  "dest_z_m": 250.0,
+  "dest_zone_id": "(2,2)",
+  "is_synthetic": true,
+  "is_test_fixture": true,
+  "max_wait_s": 600,
+  "origin_geohash": "wydm6de",
+  "origin_lat": 37.499251497459184,
+  "origin_lon": 127.02929834072113,
+  "origin_x_m": 150.0,
+  "origin_z_m": 150.0,
+  "origin_zone_id": "(1,1)",
+  "requested_at": "2026-05-01T18:00:00+09:00",
+  "seed": 42
+}

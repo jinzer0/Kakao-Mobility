@@ -1,0 +1,747 @@
+schema_version: 1.0.0
+city_name: virtual_gangnam_3x3
+timezone: Asia/Seoul
+grid:
+  rows: 3
+  cols: 3
+  block_size_m: 100.0
+  origin_x_m: 0.0
+  origin_z_m: 0.0
+  axis_convention:
+    x: east_positive_meters
+    z: north_positive_meters
+    y: up_positive_meters
+  boundary_rule: half_open_except_upper_max
+  zone_order:
+  - (0,0)
+  - (0,1)
+  - (0,2)
+  - (1,0)
+  - (1,1)
+  - (1,2)
+  - (2,0)
+  - (2,1)
+  - (2,2)
+coordinate_transform:
+  origin_lat: 37.4979
+  origin_lon: 127.0276
+  meters_per_deg_lat: 110988.0
+  meters_per_deg_lon: 88321.5
+  roundtrip_tolerance_m: 0.001
+  geohash_precision: 7
+unity_map:
+  prefab_path: Assets/Map/street_main_1.prefab
+  prefab_guid: f8ba4c29a49e99240b25b57f7b21ae0d
+  prefab_offset_m:
+  - 250.0
+  - 0.0
+  - 200.0
+  unit_scale_m: 1.0
+simulation_clock:
+  tick_duration_s: 1
+  forecast_step_s: 300
+  forecast_horizon_steps: 6
+  history_window_steps: 24
+road_network:
+  nodes:
+  - node_id: N_0_0
+    row: 0
+    col: 0
+    x_m: 0.0
+    z_m: 0.0
+    has_signal: false
+  - node_id: N_0_1
+    row: 0
+    col: 1
+    x_m: 100.0
+    z_m: 0.0
+    has_signal: false
+  - node_id: N_0_2
+    row: 0
+    col: 2
+    x_m: 200.0
+    z_m: 0.0
+    has_signal: false
+  - node_id: N_0_3
+    row: 0
+    col: 3
+    x_m: 300.0
+    z_m: 0.0
+    has_signal: false
+  - node_id: N_1_0
+    row: 1
+    col: 0
+    x_m: 0.0
+    z_m: 100.0
+    has_signal: false
+  - node_id: N_1_1
+    row: 1
+    col: 1
+    x_m: 100.0
+    z_m: 100.0
+    has_signal: true
+  - node_id: N_1_2
+    row: 1
+    col: 2
+    x_m: 200.0
+    z_m: 100.0
+    has_signal: true
+  - node_id: N_1_3
+    row: 1
+    col: 3
+    x_m: 300.0
+    z_m: 100.0
+    has_signal: false
+  - node_id: N_2_0
+    row: 2
+    col: 0
+    x_m: 0.0
+    z_m: 200.0
+    has_signal: false
+  - node_id: N_2_1
+    row: 2
+    col: 1
+    x_m: 100.0
+    z_m: 200.0
+    has_signal: true
+  - node_id: N_2_2
+    row: 2
+    col: 2
+    x_m: 200.0
+    z_m: 200.0
+    has_signal: true
+  - node_id: N_2_3
+    row: 2
+    col: 3
+    x_m: 300.0
+    z_m: 200.0
+    has_signal: false
+  - node_id: N_3_0
+    row: 3
+    col: 0
+    x_m: 0.0
+    z_m: 300.0
+    has_signal: false
+  - node_id: N_3_1
+    row: 3
+    col: 1
+    x_m: 100.0
+    z_m: 300.0
+    has_signal: false
+  - node_id: N_3_2
+    row: 3
+    col: 2
+    x_m: 200.0
+    z_m: 300.0
+    has_signal: false
+  - node_id: N_3_3
+    row: 3
+    col: 3
+    x_m: 300.0
+    z_m: 300.0
+    has_signal: false
+  edges:
+  - edge_id: E_N0_0_to_N0_1
+    from_node: N_0_0
+    to_node: N_0_1
+    direction: E
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id001
+    - (0,0)
+  - edge_id: E_N0_1_to_N0_0
+    from_node: N_0_1
+    to_node: N_0_0
+    direction: W
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id001
+  - edge_id: E_N0_1_to_N0_2
+    from_node: N_0_1
+    to_node: N_0_2
+    direction: E
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id002
+    - (0,1)
+  - edge_id: E_N0_2_to_N0_1
+    from_node: N_0_2
+    to_node: N_0_1
+    direction: W
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id002
+  - edge_id: E_N0_2_to_N0_3
+    from_node: N_0_2
+    to_node: N_0_3
+    direction: E
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id003
+    - (0,2)
+  - edge_id: E_N0_3_to_N0_2
+    from_node: N_0_3
+    to_node: N_0_2
+    direction: W
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id003
+  - edge_id: E_N1_0_to_N1_1
+    from_node: N_1_0
+    to_node: N_1_1
+    direction: E
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id004
+    - (0,0)
+    - (1,0)
+  - edge_id: E_N1_1_to_N1_0
+    from_node: N_1_1
+    to_node: N_1_0
+    direction: W
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id004
+  - edge_id: E_N1_1_to_N1_2
+    from_node: N_1_1
+    to_node: N_1_2
+    direction: E
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id005
+    - (0,1)
+    - (1,1)
+  - edge_id: E_N1_2_to_N1_1
+    from_node: N_1_2
+    to_node: N_1_1
+    direction: W
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id005
+  - edge_id: E_N1_2_to_N1_3
+    from_node: N_1_2
+    to_node: N_1_3
+    direction: E
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id006
+    - (0,2)
+    - (1,2)
+  - edge_id: E_N1_3_to_N1_2
+    from_node: N_1_3
+    to_node: N_1_2
+    direction: W
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id006
+  - edge_id: E_N2_0_to_N2_1
+    from_node: N_2_0
+    to_node: N_2_1
+    direction: E
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id007
+    - (1,0)
+    - (2,0)
+  - edge_id: E_N2_1_to_N2_0
+    from_node: N_2_1
+    to_node: N_2_0
+    direction: W
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id007
+  - edge_id: E_N2_1_to_N2_2
+    from_node: N_2_1
+    to_node: N_2_2
+    direction: E
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id008
+    - (1,1)
+    - (2,1)
+  - edge_id: E_N2_2_to_N2_1
+    from_node: N_2_2
+    to_node: N_2_1
+    direction: W
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id008
+  - edge_id: E_N2_2_to_N2_3
+    from_node: N_2_2
+    to_node: N_2_3
+    direction: E
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id009
+    - (1,2)
+    - (2,2)
+  - edge_id: E_N2_3_to_N2_2
+    from_node: N_2_3
+    to_node: N_2_2
+    direction: W
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id009
+  - edge_id: E_N3_0_to_N3_1
+    from_node: N_3_0
+    to_node: N_3_1
+    direction: E
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id010
+    - (2,0)
+  - edge_id: E_N3_1_to_N3_0
+    from_node: N_3_1
+    to_node: N_3_0
+    direction: W
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id010
+  - edge_id: E_N3_1_to_N3_2
+    from_node: N_3_1
+    to_node: N_3_2
+    direction: E
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id011
+    - (2,1)
+  - edge_id: E_N3_2_to_N3_1
+    from_node: N_3_2
+    to_node: N_3_1
+    direction: W
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id011
+  - edge_id: E_N3_2_to_N3_3
+    from_node: N_3_2
+    to_node: N_3_3
+    direction: E
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id012
+    - (2,2)
+  - edge_id: E_N3_3_to_N3_2
+    from_node: N_3_3
+    to_node: N_3_2
+    direction: W
+    axis: EW
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id012
+  - edge_id: E_N0_0_to_N1_0
+    from_node: N_0_0
+    to_node: N_1_0
+    direction: N
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id013
+    - (0,0)
+  - edge_id: E_N1_0_to_N0_0
+    from_node: N_1_0
+    to_node: N_0_0
+    direction: S
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id013
+  - edge_id: E_N0_1_to_N1_1
+    from_node: N_0_1
+    to_node: N_1_1
+    direction: N
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id014
+    - (0,0)
+    - (0,1)
+  - edge_id: E_N1_1_to_N0_1
+    from_node: N_1_1
+    to_node: N_0_1
+    direction: S
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id014
+  - edge_id: E_N0_2_to_N1_2
+    from_node: N_0_2
+    to_node: N_1_2
+    direction: N
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id015
+    - (0,1)
+    - (0,2)
+  - edge_id: E_N1_2_to_N0_2
+    from_node: N_1_2
+    to_node: N_0_2
+    direction: S
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id015
+  - edge_id: E_N0_3_to_N1_3
+    from_node: N_0_3
+    to_node: N_1_3
+    direction: N
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id016
+    - (0,2)
+  - edge_id: E_N1_3_to_N0_3
+    from_node: N_1_3
+    to_node: N_0_3
+    direction: S
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id016
+  - edge_id: E_N1_0_to_N2_0
+    from_node: N_1_0
+    to_node: N_2_0
+    direction: N
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id017
+    - (1,0)
+  - edge_id: E_N2_0_to_N1_0
+    from_node: N_2_0
+    to_node: N_1_0
+    direction: S
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id017
+  - edge_id: E_N1_1_to_N2_1
+    from_node: N_1_1
+    to_node: N_2_1
+    direction: N
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id018
+    - (1,0)
+    - (1,1)
+  - edge_id: E_N2_1_to_N1_1
+    from_node: N_2_1
+    to_node: N_1_1
+    direction: S
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id018
+  - edge_id: E_N1_2_to_N2_2
+    from_node: N_1_2
+    to_node: N_2_2
+    direction: N
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id019
+    - (1,1)
+    - (1,2)
+  - edge_id: E_N2_2_to_N1_2
+    from_node: N_2_2
+    to_node: N_1_2
+    direction: S
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id019
+  - edge_id: E_N1_3_to_N2_3
+    from_node: N_1_3
+    to_node: N_2_3
+    direction: N
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id020
+    - (1,2)
+  - edge_id: E_N2_3_to_N1_3
+    from_node: N_2_3
+    to_node: N_1_3
+    direction: S
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id020
+  - edge_id: E_N2_0_to_N3_0
+    from_node: N_2_0
+    to_node: N_3_0
+    direction: N
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id021
+    - (2,0)
+  - edge_id: E_N3_0_to_N2_0
+    from_node: N_3_0
+    to_node: N_2_0
+    direction: S
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id021
+  - edge_id: E_N2_1_to_N3_1
+    from_node: N_2_1
+    to_node: N_3_1
+    direction: N
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id022
+    - (2,0)
+    - (2,1)
+  - edge_id: E_N3_1_to_N2_1
+    from_node: N_3_1
+    to_node: N_2_1
+    direction: S
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id022
+  - edge_id: E_N2_2_to_N3_2
+    from_node: N_2_2
+    to_node: N_3_2
+    direction: N
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id023
+    - (2,1)
+    - (2,2)
+  - edge_id: E_N3_2_to_N2_2
+    from_node: N_3_2
+    to_node: N_2_2
+    direction: S
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id023
+  - edge_id: E_N2_3_to_N3_3
+    from_node: N_2_3
+    to_node: N_3_3
+    direction: N
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: &id024
+    - (2,2)
+  - edge_id: E_N3_3_to_N2_3
+    from_node: N_3_3
+    to_node: N_2_3
+    direction: S
+    axis: NS
+    length_m: 100.0
+    lanes: 2
+    speed_limit_mps: 13.89
+    stop_line_offset_m: 8.0
+    zone_ids: *id024
+  signals:
+  - signal_id: SIG_N_1_1
+    node_id: N_1_1
+    cycle_s: 60
+    ew_green_s: 27
+    ew_yellow_s: 3
+    ns_green_s: 27
+    ns_yellow_s: 3
+    offset_s: 0
+  - signal_id: SIG_N_1_2
+    node_id: N_1_2
+    cycle_s: 60
+    ew_green_s: 27
+    ew_yellow_s: 3
+    ns_green_s: 27
+    ns_yellow_s: 3
+    offset_s: 15
+  - signal_id: SIG_N_2_1
+    node_id: N_2_1
+    cycle_s: 60
+    ew_green_s: 27
+    ew_yellow_s: 3
+    ns_green_s: 27
+    ns_yellow_s: 3
+    offset_s: 30
+  - signal_id: SIG_N_2_2
+    node_id: N_2_2
+    cycle_s: 60
+    ew_green_s: 27
+    ew_yellow_s: 3
+    ns_green_s: 27
+    ns_yellow_s: 3
+    offset_s: 45
+  stops:
+  - stop_id: S_0_0
+    zone_id: (0,0)
+    edge_id: E_N0_0_to_N0_1
+    offset_m: 50.0
+    x_m: 50.0
+    z_m: 0.0
+  - stop_id: S_0_1
+    zone_id: (0,1)
+    edge_id: E_N0_1_to_N0_2
+    offset_m: 50.0
+    x_m: 150.0
+    z_m: 0.0
+  - stop_id: S_0_2
+    zone_id: (0,2)
+    edge_id: E_N0_2_to_N0_3
+    offset_m: 50.0
+    x_m: 250.0
+    z_m: 0.0
+  - stop_id: S_1_0
+    zone_id: (1,0)
+    edge_id: E_N1_0_to_N1_1
+    offset_m: 50.0
+    x_m: 50.0
+    z_m: 100.0
+  - stop_id: S_1_1
+    zone_id: (1,1)
+    edge_id: E_N1_1_to_N1_2
+    offset_m: 50.0
+    x_m: 150.0
+    z_m: 100.0
+  - stop_id: S_1_2
+    zone_id: (1,2)
+    edge_id: E_N1_2_to_N1_3
+    offset_m: 50.0
+    x_m: 250.0
+    z_m: 100.0
+  - stop_id: S_2_0
+    zone_id: (2,0)
+    edge_id: E_N2_0_to_N2_1
+    offset_m: 50.0
+    x_m: 50.0
+    z_m: 200.0
+  - stop_id: S_2_1
+    zone_id: (2,1)
+    edge_id: E_N2_1_to_N2_2
+    offset_m: 50.0
+    x_m: 150.0
+    z_m: 200.0
+  - stop_id: S_2_2
+    zone_id: (2,2)
+    edge_id: E_N2_2_to_N2_3
+    offset_m: 50.0
+    x_m: 250.0
+    z_m: 200.0

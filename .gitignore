@@ -1,0 +1,59 @@
+# Provided original assets and large media (NEVER track in Git)
+Guide/
+Modeling/
+Sample/
+
+# Generated outputs, datasets, checkpoints, logs
+outputs/
+*.ckpt
+*.pt
+*.pth
+
+# Python environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# OS & editor & local orchestration artifacts
+.DS_Store
+.omx/
+.vscode/
+.idea/
+*.swp
+*.swo
+.env
+.env.*
+
+# Unity generated caches and user settings (never track)
+module1_simulation/unity/Library/
+module1_simulation/unity/Temp/
+module1_simulation/unity/Obj/
+module1_simulation/unity/Build/
+module1_simulation/unity/Builds/
+module1_simulation/unity/Logs/
+module1_simulation/unity/UserSettings/
+module1_simulation/unity/MemoryCaptures/
+module1_simulation/unity/Recordings/
+module1_simulation/unity/*.csproj
+module1_simulation/unity/*.sln
+module1_simulation/unity/*.unityproj
+module1_simulation/unity/*.pidb
+module1_simulation/unity/*.booproj
+module1_simulation/unity/*.svd
+module1_simulation/unity/*.pdb
+module1_simulation/unity/*.mdb
+module1_simulation/unity/*.opendb
+module1_simulation/unity/*.VC.db
+module1_simulation/unity/sysinfo.txt
+module1_simulation/unity/crashlytics-build.properties
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
