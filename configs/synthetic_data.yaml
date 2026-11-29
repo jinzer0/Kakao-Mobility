@@ -1,0 +1,74 @@
+schema_version: "1.0.0"
+city_config_path: "configs/city.yaml"
+timezone: "Asia/Seoul"
+master_seed: 20260501
+start_time: "2026-01-05T00:00:00+09:00"
+step_s: 300
+
+periods:
+  full_weeks: 18
+  smoke_hours: 24
+  sample_hours: 4
+
+# Mean base arrival rate (calls per 5-min bin) per canonical zone_id
+# Central (1,1) represents a busy station hub; corners have lower baseline demand.
+zone_base_rates:
+  "(0,0)": 0.45
+  "(0,1)": 0.85
+  "(0,2)": 0.55
+  "(1,0)": 0.80
+  "(1,1)": 2.40
+  "(1,2)": 1.35
+  "(2,0)": 0.50
+  "(2,1)": 1.05
+  "(2,2)": 0.65
+
+demand_process:
+  ar_rho: 0.72
+  ar_sigma: 0.28
+  neighbor_spillover_weight: 0.14
+  weekend_night_boost: 1.45
+  holiday_multiplier: 0.82
+  rain_boost_per_mm: 0.08
+  rain_boost_cap: 0.65
+  max_wait_s: 600
+  # Simulated collection outage rate (0.002 -> ~0.2% missing bins, distinct from 0-call bins)
+  calls_missing_rate: 0.002
+
+holidays:
+  - "2026-01-01"
+  - "2026-02-16"
+  - "2026-02-17"
+  - "2026-02-18"
+  - "2026-03-01"
+  - "2026-03-02"
+  - "2026-05-05"
+
+weather:
+  base_temp_c: 10.0
+  seasonal_temp_gain_c: 8.0
+  diurnal_temp_amp_c: 4.5
+  rain_episode_prob_per_day: 0.22
+  missing_rate: 0.015
+  forecast_temp_noise_std: 1.2
+  forecast_precip_rel_noise: 0.25
+
+traffic:
+  missing_rate: 0.012
+  base_congestion: 0.22
+  demand_weight: 0.28
+  rain_weight: 0.15
+
+events:
+  announced_per_week: 3.0
+  unannounced_per_week: 1.5
+  announced_lead_hours: 24
+  min_duration_bins: 6
+  max_duration_bins: 24
+  min_intensity: 0.6
+  max_intensity: 2.2
+  missing_rate: 0.005
+
+stress_benchmark:
+  num_calls: 1000000
+  batch_size: 200000

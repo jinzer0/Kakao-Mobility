@@ -1,0 +1,33 @@
+{
+  "city_config_hash": "808f9a6f944616a12df25d684808118f1f18b0b07c6fd274ba972decce0e9b83",
+  "end_time": "2026-01-05T04:00:00+09:00",
+  "feature_schema_hash": "6e02e95866325edae13dcb6df0b887af5768a5210b5e19e8eb017829250b5c74",
+  "file_hashes": {
+    "bin_observations": "432ff7452b96d51c7fcb7a1b3f9f6af1de99114d41419809be01b01ae8cada40",
+    "calls": "56284db61ee5dc0729da2a011e07a44f80d07ab68fdc11c4f43ec1382ecaec7e",
+    "events": "cafcb56fab5dfb104a78db0a6f12368ac8187a75c38a9d1d47eedabffe1cc988",
+    "traffic": "ebe70b7447b102554c2ebe4bd13e7521cd5872c5b3eac46059db5b3dad363163",
+    "weather": "afa572d8e6d951334ccf2cb82c3af1e0496856cdc581d785e307326d7b8e22c1"
+  },
+  "missing_call_zone_bins": 1,
+  "mode": "sample",
+  "num_bins": 48,
+  "num_events": 1,
+  "num_traffic_rows": 48,
+  "num_weather_rows": 90,
+  "num_zone_time_rows": 432,
+  "num_zones": 9,
+  "schema_version": "1.0.0",
+  "seed": 20260501,
+  "start_time": "2026-01-05T00:00:00+09:00",
+  "step_s": 300,
+  "table_hashes": {
+    "bin_observations_sha256": "82097975e6428345bafdc87449b558cb5247d3084426761f46e532cc175290de",
+    "calls_sha256": "e77201235c3c1a6b08589e6862ee8712788f06d63256e1c29b9c536cf478b3a1",
+    "events_sha256": "b6557709e42ba6da8efe6a6ebf3b22c2ad91fdb270d29fad28da297a0b8f4080",
+    "traffic_sha256": "498f96cbdcedaf5fb181d1b8b52f312f5d4ab6f0d2292a40302034aecf993c3c",
+    "weather_sha256": "1b3c310c1be15d328af0775d3c88ede51c9296da8bb9173c8d32f5c4bff934c6"
+  },
+  "total_calls": 47,
+  "zero_call_zone_bins": 387
+}

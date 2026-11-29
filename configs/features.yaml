@@ -1,0 +1,41 @@
+schema_version: "1.0.0"
+city_config_path: "configs/city.yaml"
+feature_schema_hash: "6e02e95866325edae13dcb6df0b887af5768a5210b5e19e8eb017829250b5c74"
+scaler_version: "standard_v1_train_only"
+timezone: "Asia/Seoul"
+step_s: 300
+history_window_steps: 24
+forecast_horizon_steps: 6
+num_zones: 9
+num_features: 120
+dtype: "float32"
+
+lags_steps:
+  - 1
+  - 3
+  - 6
+  - 12
+  - 288
+  - 2016
+
+rolling_windows_steps:
+  - 6
+  - 12
+
+splits:
+  train_weeks: 12
+  val_weeks: 3
+  test_weeks: 3
+
+imputation:
+  calls_missing_strategy: "backward_only_ffill_then_train_median"
+  external_missing_strategy: "backward_only_ffill_then_train_median"
+
+holidays:
+  - "2026-01-01"
+  - "2026-02-16"
+  - "2026-02-17"
+  - "2026-02-18"
+  - "2026-03-01"
+  - "2026-03-02"
+  - "2026-05-05"
