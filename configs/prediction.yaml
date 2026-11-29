@@ -1,0 +1,46 @@
+schema_version: "1.0.0"
+city_config_path: "configs/city.yaml"
+features_config_path: "configs/features.yaml"
+feature_schema_hash: "6e02e95866325edae13dcb6df0b887af5768a5210b5e19e8eb017829250b5c74"
+
+seeds:
+  - 42
+  - 123
+  - 456
+
+input_shape:
+  history_window_steps: 24
+  num_features: 120
+
+output_shape:
+  forecast_horizon_steps: 6
+  num_zones: 9
+
+model_defaults:
+  hidden_dim: 128
+  num_layers: 2
+  dropout: 0.2
+  output_activation: "softplus"
+  effective_history_steps: 24
+
+training:
+  batch_size: 128
+  max_epochs: 30
+  early_stopping_patience: 6
+  lr: 0.001
+  weight_decay: 0.0001
+  grad_clip_norm: 1.0
+  loss: "smooth_l1"
+  num_workers: 0
+
+tuning:
+  equal_budget_trials: 8
+  max_epochs_per_trial: 20
+  early_stopping_patience: 4
+  search_space:
+    hidden_dim: [64, 128, 256]
+    num_layers: [1, 2]
+    dropout: [0.1, 0.2, 0.3]
+    lr: [0.0005, 0.001, 0.002]
+    output_activation: ["softplus", "relu"]
+    effective_history_steps: [12, 24]

@@ -1,0 +1,6 @@
+{
+  "completed_at": "2026-11-29T17:24:01.177884+09:00",
+  "run_id": "w1_sample_v1",
+  "stage": "data_generate_sample",
+  "status": "succeeded"
+}

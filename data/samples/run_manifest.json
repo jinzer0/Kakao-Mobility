@@ -1,0 +1,32 @@
+{
+  "artifact_hashes": {
+    "bin_observations": "432ff7452b96d51c7fcb7a1b3f9f6af1de99114d41419809be01b01ae8cada40",
+    "calls": "56284db61ee5dc0729da2a011e07a44f80d07ab68fdc11c4f43ec1382ecaec7e",
+    "events": "cafcb56fab5dfb104a78db0a6f12368ac8187a75c38a9d1d47eedabffe1cc988",
+    "metadata": "71249ef0d9350aa8753f669f6be8f7cfe6430a09ff9ca276c71f7dd71d6658e8",
+    "traffic": "ebe70b7447b102554c2ebe4bd13e7521cd5872c5b3eac46059db5b3dad363163",
+    "weather": "afa572d8e6d951334ccf2cb82c3af1e0496856cdc581d785e307326d7b8e22c1"
+  },
+  "artifacts": {
+    "bin_observations": "data/samples/bin_observations.parquet",
+    "calls": "data/samples/calls.parquet",
+    "events": "data/samples/events.parquet",
+    "metadata": "data/samples/metadata.json",
+    "traffic": "data/samples/traffic.parquet",
+    "weather": "data/samples/weather.parquet"
+  },
+  "city_config_hash": "808f9a6f944616a12df25d684808118f1f18b0b07c6fd274ba972decce0e9b83",
+  "contract_version": "1.0.0",
+  "created_at": "2026-11-29T17:24:01.177884+09:00",
+  "data_version": "synth_sample_seed20260501",
+  "environment": {},
+  "error_message": null,
+  "feature_schema_hash": "6e02e95866325edae13dcb6df0b887af5768a5210b5e19e8eb017829250b5c74",
+  "git_sha": "ba74a8a99eab6b8f0571df32e1cd89fcd3fdbfc6",
+  "master_seed": 20260501,
+  "model_version": null,
+  "policy_name": null,
+  "run_id": "w1_sample_v1",
+  "stage": "data_generate_sample",
+  "status": "succeeded"
+}
