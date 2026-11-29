@@ -119,3 +119,32 @@ def test_city_config_and_spatial_roundtrip_and_boundaries() -> None:
 
     # Verify timezone object works cleanly
     assert datetime(2026, 5, 1, 18, 0, tzinfo=ASIA_SEOUL).utcoffset() == timedelta(hours=9)
+
+
+def test_spatial_four_edge_latlon_roundtrip_regression() -> None:
+    """Regression test for T-02: all 4 city edges must survive float64 lat/lon roundtrip."""
+    city = load_city_config("configs/city.yaml")
+    tf = SpatialTransformer(city)
+
+    edge_points = [
+        *((0.0, float(z)) for z in range(0, 301, 30)),
+        *((300.0, float(z)) for z in range(0, 301, 30)),
+        *((float(x), 0.0) for x in range(0, 301, 30)),
+        *((float(x), 300.0) for x in range(0, 301, 30)),
+    ]
+    for x, z in edge_points:
+        expected_zone = tf.unity_to_zone_id(x, z)
+        lat, lon = tf.unity_to_latlon(x, z)
+        assert tf.latlon_to_zone_id(lat, lon) == expected_zone
+        gh, via_gh_zone, candidates = tf.latlon_to_zone_via_geohash(lat, lon)
+        assert len(gh) == city.coordinate_transform.geohash_precision
+        assert via_gh_zone == expected_zone
+        assert expected_zone in candidates
+
+    # Genuine out-of-city points must still raise OutOfCityError
+    for bx, bz in ((-0.01, 0.0), (300.01, 0.0), (0.0, -0.01), (0.0, 300.01)):
+        lat, lon = tf.unity_to_latlon(bx, bz)
+        with pytest.raises(OutOfCityError):
+            tf.latlon_to_zone_id(lat, lon)
+        with pytest.raises(OutOfCityError):
+            tf.latlon_to_zone_via_geohash(lat, lon)

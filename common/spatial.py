@@ -229,19 +229,22 @@ class SpatialTransformer:
         z_m = self._grid.origin_z_m + (lat - self._tf.origin_lat) * self._tf.meters_per_deg_lat
         return x_m, z_m
 
+    _BOUNDARY_EPS_M: float = 1e-6
+
     def is_in_city(self, x_m: float, z_m: float) -> bool:
-        """Check whether Unity (x_m, z_m) lies within [origin, max] inclusive."""
+        """Check whether Unity (x_m, z_m) lies within [origin - eps, max + eps]."""
         if not (math.isfinite(x_m) and math.isfinite(z_m)):
             return False
+        eps = min(self._BOUNDARY_EPS_M, self._tf.roundtrip_tolerance_m * 0.1)
         return (
-            self._grid.origin_x_m <= x_m <= self._grid.max_x_m
-            and self._grid.origin_z_m <= z_m <= self._grid.max_z_m
+            (self._grid.origin_x_m - eps) <= x_m <= (self._grid.max_x_m + eps)
+            and (self._grid.origin_z_m - eps) <= z_m <= (self._grid.max_z_m + eps)
         )
 
     def unity_to_zone_id(self, x_m: float, z_m: float) -> str:
         """Map Unity (x_m, z_m) to '(row,col)' using [min, max) except upper edge inclusive.
 
-        Raises OutOfCityError if outside [origin, max].
+        Clamps float64 roundtrip drift within boundary epsilon; raises OutOfCityError outside.
         """
         if not self.is_in_city(x_m, z_m):
             raise OutOfCityError(
@@ -249,8 +252,10 @@ class SpatialTransformer:
                 f"x=[{self._grid.origin_x_m}, {self._grid.max_x_m}], "
                 f"z=[{self._grid.origin_z_m}, {self._grid.max_z_m}]"
             )
-        col = int(math.floor((x_m - self._grid.origin_x_m) / self._grid.block_size_m))
-        row = int(math.floor((z_m - self._grid.origin_z_m) / self._grid.block_size_m))
+        clamped_x = min(max(x_m, self._grid.origin_x_m), self._grid.max_x_m)
+        clamped_z = min(max(z_m, self._grid.origin_z_m), self._grid.max_z_m)
+        col = int(math.floor((clamped_x - self._grid.origin_x_m) / self._grid.block_size_m))
+        row = int(math.floor((clamped_z - self._grid.origin_z_m) / self._grid.block_size_m))
         if col == self._grid.cols:
             col = self._grid.cols - 1
         if row == self._grid.rows:
