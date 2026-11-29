@@ -27,13 +27,13 @@
   -logFile /tmp/unity_restore.log
 ```
 
-`AssetRestorer.RestoreAllPackages`는 [ASSET_MANIFEST.md](ASSET_MANIFEST.md)에 정의된 순서 `1 → 8`대로 로컬 `Modeling/`(없으면 메인 저장소의 `Modeling/`)에서 `.unitypackage` 8개를 임포트한 뒤 HDRP 설정과 `KenneyCarKit` 프리팹을 검증한다.
+`AssetRestorer.RestoreAllPackages`는 [ASSET_MANIFEST.md](ASSET_MANIFEST.md)에 정의된 순서 `1 → 8`대로 저장소 루트 `Modeling/`(또는 `-modelingDir <경로>`, 환경변수 `KAKAO_MOBILITY_MODELING_DIR`)에서 `.unitypackage` 8개를 임포트한 뒤 HDRP 설정과 `KenneyCarKit` 프리팹을 검증한다.
 
 ### 방법 B: 순차 CLI 임포트
 
 ```bash
 PROJECT_PATH="$(pwd)/module1_simulation/unity"
-MODELING_ROOT="/Users/kjy/Desktop/Codes/university/university_26-2/Kakao-Mobility/Modeling"
+MODELING_ROOT="${KAKAO_MOBILITY_MODELING_DIR:-$(pwd)/Modeling}"
 UNITY_BIN="/Applications/Unity/Hub/Editor/6000.6.7f1/Unity.app/Contents/MacOS/Unity"
 
 for pkg in \
@@ -80,10 +80,12 @@ done
   -batchmode -quit \
   -projectPath "$(pwd)/module1_simulation/unity" \
   -executeMethod KakaoMobility.Editor.SceneValidator.CaptureVerificationScreenshots \
+  -replayLog "<재생_JSONL_경로>" \
+  -screenshotOutDir "outputs/w3/real_replay_verify" \
   -logFile /tmp/unity_screenshots.log
 ```
 
-출력 위치: `outputs/w3/hdrp_verify_001/` (`01_city_overview_frame0.png`, `02_city_pickup_frame1.png`, `03_street_closeup_v01.png`, `04_error_banner_missing_log.png`).
+`-replayLog`·`-screenshotOutDir`를 생략하면 기본값(`tests/contracts/fixtures/replay_sample.jsonl`, `outputs/w3/hdrp_verify_001/`)을 사용한다. 출력 디렉터리에는 PNG 4장(`01_city_overview_frame0.png`, `02_city_active_frame.png`, `03_street_closeup_v01.png`, `04_error_banner_missing_log.png`)과 로그·프레임 SHA-256을 기록한 `capture_manifest.json`이 저장된다.
 
 ---
 
