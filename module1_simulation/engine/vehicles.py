@@ -71,6 +71,7 @@ class VehicleState:
     reposition_target_zone: str | None = None
     active_reposition_id: str | None = None
     reserved_incentive_amount: float = 0.0
+    pending_reposition_target_zone: str | None = None
     available_at_tick: int | None = None
     cooldown_until_tick: int = 0
     dwell_remaining_ticks: int = 0
@@ -78,6 +79,8 @@ class VehicleState:
     allow_lane_change: bool = True
     total_distance_m: float = 0.0
     empty_distance_m: float = 0.0
+    to_pickup_distance_m: float = 0.0
+    reposition_distance_m: float = 0.0
     occupied_distance_m: float = 0.0
     idle_ticks: int = 0
     to_pickup_ticks: int = 0
@@ -504,8 +507,12 @@ def step_vehicles(
             v.speed_mps = moved_dist / float(tick_duration_s)
         v.total_distance_m += moved_dist
         if v.role == VehicleRole.TAXI:
-            if v.status in (TaxiStatus.TO_PICKUP, TaxiStatus.REPOSITIONING):
+            if v.status == TaxiStatus.TO_PICKUP:
                 v.empty_distance_m += moved_dist
+                v.to_pickup_distance_m += moved_dist
+            elif v.status == TaxiStatus.REPOSITIONING:
+                v.empty_distance_m += moved_dist
+                v.reposition_distance_m += moved_dist
             elif v.status == TaxiStatus.OCCUPIED:
                 v.occupied_distance_m += moved_dist
 

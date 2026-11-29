@@ -38,7 +38,7 @@ from common.replay import IncentiveReplayEvent, PassengerReplayState, ZoneHudRep
 from common.spatial import ZONE_IDS, ZONE_INDEX, CityConfig, compute_city_config_hash
 from module1_simulation.engine.passengers import PassengerState
 from module1_simulation.engine.replay import ReplayRecorder
-from module1_simulation.engine.roads import RoadGraph
+from module1_simulation.engine.roads import RoadGraph, RoadLocation
 from module1_simulation.engine.signals import SignalController
 from module1_simulation.engine.vehicles import (
     DEFAULT_MIN_HEADWAY_M,
@@ -151,6 +151,16 @@ class TrafficWorld(SimulationEngine):
         self._paid_reposition_ids: set[str] = set()
         self._tick_incentive_events: list[IncentiveReplayEvent] = []
         self.incentive_history: list[IncentiveReplayEvent] = []
+        self.reposition_accepted_count: int = 0
+        self.reposition_rejected_count: int = 0
+        self.reposition_completed_count: int = 0
+        self.reposition_cancelled_count: int = 0
+        self.reposition_productive_count: int = 0
+        self.reposition_wasted_count: int = 0
+        self._hud_rounds: int = 0
+        self._hud_demand_sum: float = 0.0
+        self._hud_supply_sum: float = 0.0
+        self._hud_pressure_sum: float = 0.0
 
         # Call & passenger state
         self._scheduled_calls: dict[int, list[CallRecord]] = {}
@@ -245,7 +255,14 @@ class TrafficWorld(SimulationEngine):
                 demand_by_zone[zid] = float(sums[idx])
 
         supply_by_zone = estimated_supply_by_zone or {zid: 0.0 for zid in ZONE_IDS}
+        self._hud_rounds += 1
         for zid in ZONE_IDS:
+            d_val = max(0.0, float(demand_by_zone.get(zid, 0.0)))
+            s_val = max(0.0, float(supply_by_zone.get(zid, 0.0)))
+            p_val = max(0.0, float(proposal.zone_pressure.get(zid, 0.0)))
+            self._hud_demand_sum += d_val
+            self._hud_supply_sum += s_val
+            self._hud_pressure_sum += p_val
             idle_cnt = sum(
                 1
                 for v in self._vehicles_list
@@ -253,10 +270,10 @@ class TrafficWorld(SimulationEngine):
             )
             self._latest_zone_hud[zid] = ZoneHudReplayState(
                 zone_id=zid,
-                predicted_demand_30m=max(0.0, float(demand_by_zone.get(zid, 0.0))),
-                estimated_supply_30m=max(0.0, float(supply_by_zone.get(zid, 0.0))),
+                predicted_demand_30m=d_val,
+                estimated_supply_30m=s_val,
                 idle_taxis=idle_cnt,
-                pressure_score=max(0.0, float(proposal.zone_pressure.get(zid, 0.0))),
+                pressure_score=p_val,
                 incentive_bonus=max(0.0, float(proposal.zone_incentive.get(zid, 0.0))),
             )
 
@@ -268,6 +285,7 @@ class TrafficWorld(SimulationEngine):
         amount: float,
     ) -> IncentiveReplayEvent:
         """Record an incentive offer that was rejected by driver response (zero budget change)."""
+        self.reposition_rejected_count += 1
         evt = self._emit_incentive_event(
             vehicle_id=vehicle_id,
             target_zone_id=target_zone_id,
@@ -399,6 +417,9 @@ class TrafficWorld(SimulationEngine):
 
     def _cancel_reposition_reservation(self, vehicle: VehicleState) -> None:
         """Refund reserved incentive back to remaining_budget on cancel or failure."""
+        if vehicle.status == TaxiStatus.REPOSITIONING:
+            self.reposition_cancelled_count += 1
+            self.reposition_wasted_count += 1
         amount = vehicle.reserved_incentive_amount
         target_zone = vehicle.reposition_target_zone or vehicle.zone_id
         if amount > 0.0:
@@ -427,6 +448,9 @@ class TrafficWorld(SimulationEngine):
                     v.target_location = None
                     v.route_edges = []
                     v.available_at_tick = None
+            if v.role == VehicleRole.TAXI and v.pending_reposition_target_zone is not None:
+                self.reposition_wasted_count += 1
+                v.pending_reposition_target_zone = None
 
     def _process_arrivals_and_waits(self, tick: int) -> None:
         dt = float(self.clock.tick_duration_s)
@@ -500,6 +524,8 @@ class TrafficWorld(SimulationEngine):
                 v.speed_mps = 0.0
 
             elif v.status == TaxiStatus.REPOSITIONING:
+                v.pending_reposition_target_zone = v.reposition_target_zone or v.zone_id
+                self.reposition_completed_count += 1
                 self._settle_reposition_payout(v)
                 v.status = TaxiStatus.IDLE
                 v.target_location = None
@@ -715,6 +741,12 @@ class TrafficWorld(SimulationEngine):
                 self._cancel_reposition_reservation(taxi)
 
             try:
+                pickup_plan = self.road_graph.plan_route(
+                    RoadLocation(edge_id=taxi.edge_id, offset_m=taxi.offset_m),
+                    pax.pickup_location,
+                    speed_mps=taxi.max_speed_mps,
+                    blocked_edges=blocked,
+                )
                 pickup_eta_s = assign_route_to_location(
                     taxi,
                     pax.pickup_location,
@@ -730,6 +762,13 @@ class TrafficWorld(SimulationEngine):
             except NoRouteError:
                 rejected_assignments[asgn.call_id] = "no_route_to_pickup"
                 continue
+
+            if taxi.pending_reposition_target_zone is not None:
+                if pax.call_record.origin_zone_id == taxi.pending_reposition_target_zone:
+                    self.reposition_productive_count += 1
+                else:
+                    self.reposition_wasted_count += 1
+                taxi.pending_reposition_target_zone = None
 
             taxi.status = TaxiStatus.TO_PICKUP
             taxi.assigned_call_id = pax.call_record.call_id
@@ -751,6 +790,7 @@ class TrafficWorld(SimulationEngine):
             pax.status = PassengerStatus.ASSIGNED
             pax.assigned_vehicle_id = taxi.vehicle_id
             pax.assigned_tick = self._current_tick
+            pax.pickup_distance_m = float(pickup_plan.total_distance_m)
             accepted_assignments.append(asgn.call_id)
 
         # 2. Apply repositioning & reserve incentives
@@ -793,7 +833,12 @@ class TrafficWorld(SimulationEngine):
                 rejected_repositions[repo.vehicle_id] = "no_route_to_zone"
                 continue
 
+            if taxi.pending_reposition_target_zone is not None:
+                self.reposition_wasted_count += 1
+                taxi.pending_reposition_target_zone = None
+
             self._reposition_seq += 1
+            self.reposition_accepted_count += 1
             repo_id = f"repo_{self._current_tick:06d}_{self._reposition_seq:04d}"
             taxi.status = TaxiStatus.REPOSITIONING
             taxi.reposition_target_zone = repo.target_zone_id

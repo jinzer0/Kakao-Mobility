@@ -91,9 +91,14 @@ def validate_dataset_bundle(
         errors.append(f"call_id uniqueness failed: {exc}")
 
     if len(calls_df) > 0:
-        if not calls_df["is_synthetic"].all() or calls_df["is_test_fixture"].any():
+        expected_synth = bool(bundle.metadata.get("is_synthetic", True))
+        if not bool((calls_df["is_synthetic"] == expected_synth).all()) or calls_df[
+            "is_test_fixture"
+        ].any():
             coords_ok = False
-            errors.append("calls must have is_synthetic=True and is_test_fixture=False")
+            errors.append(
+                f"calls must have is_synthetic={expected_synth} and is_test_fixture=False"
+            )
 
         # Monotonic timestamp ordering
         ts_series = pd.to_datetime(calls_df["requested_at"])

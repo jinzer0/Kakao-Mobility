@@ -197,10 +197,18 @@ def train_single_run(
     ev_test = extract_event_active_mask(splits.X_test, splits.state)
 
     val_eval = evaluate_predictions(
-        splits.y_val, val_pred, issued_at=splits.issued_at_val, event_active_mask=ev_val
+        splits.y_val,
+        val_pred,
+        issued_at=splits.issued_at_val,
+        event_active_mask=ev_val,
+        timezone=splits.state.timezone,
     )
     test_eval = evaluate_predictions(
-        splits.y_test, test_pred, issued_at=splits.issued_at_test, event_active_mask=ev_test
+        splits.y_test,
+        test_pred,
+        issued_at=splits.issued_at_test,
+        event_active_mask=ev_test,
+        timezone=splits.state.timezone,
     )
 
     model_version = f"{model_type.lower()}_h{hidden_dim}_l{num_layers}_seed{seed}"
@@ -352,7 +360,10 @@ def run_training_suite(
     )
     lw = LastWeekSameTimeBaseline(splits.state, historical_targets_by_bin_start=lw_lookup)
     seas = HistoricalSeasonalMeanBaseline.fit_on_train(
-        splits.y_train, splits.issued_at_train, step_s=splits.state.step_s
+        splits.y_train,
+        splits.issued_at_train,
+        step_s=splits.state.step_s,
+        timezone=splits.state.timezone,
     )
 
     ev_val = extract_event_active_mask(splits.X_val, splits.state)
@@ -370,10 +381,18 @@ def run_training_suite(
         vp = b_model.predict_batch_array(splits.X_val, issued_at=splits.issued_at_val)
         tp = b_model.predict_batch_array(splits.X_test, issued_at=splits.issued_at_test)
         ve = evaluate_predictions(
-            splits.y_val, vp, issued_at=splits.issued_at_val, event_active_mask=ev_val
+            splits.y_val,
+            vp,
+            issued_at=splits.issued_at_val,
+            event_active_mask=ev_val,
+            timezone=splits.state.timezone,
         )
         te = evaluate_predictions(
-            splits.y_test, tp, issued_at=splits.issued_at_test, event_active_mask=ev_test
+            splits.y_test,
+            tp,
+            issued_at=splits.issued_at_test,
+            event_active_mask=ev_test,
+            timezone=splits.state.timezone,
         )
         baseline_results[b_name] = {"val": ve, "test": te}
         test_preds_for_plot[b_name] = tp
@@ -439,6 +458,7 @@ def run_training_suite(
         model_evals=test_evals_for_plot,
         best_model_name=best_plot_key,
         issued_at=splits.issued_at_test,
+        timezone=splits.state.timezone,
     )
 
     summary = {

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 
@@ -237,3 +238,97 @@ def test_real_model_guard_rejects_fixture_provider() -> None:
     dummy_hist = np.zeros((1, 24, 120), dtype=np.float32)
     with pytest.raises(SchemaValidationError, match="Fixture forecast detected"):
         guard.predict(datetime.fromisoformat("2026-05-01T18:00:00+09:00"), dummy_hist)
+
+
+def test_real_nyc_closed_loop_experiment_suite_smoke(tmp_path: Path) -> None:
+    """Verify run_experiment_suite with --nyc-data-dir and extended KPIs end-to-end."""
+    import json
+
+    from data.nyc_tlc import (
+        NYC_TZ,
+        build_nyc_dataset_from_frames,
+        load_nyc_config,
+        parse_open_meteo_hourly,
+        save_nyc_dataset_bundle,
+    )
+
+    ckpt_dir = _create_tiny_real_checkpoint(tmp_path)
+    cfg = load_nyc_config("configs/nyc_real_data.yaml")
+    city = load_city_config("configs/city.yaml")
+    lookup_df = pd.DataFrame(
+        [
+            (68, "Manhattan", "East Chelsea", "Yellow Zone"),
+            (90, "Manhattan", "Flatiron", "Yellow Zone"),
+            (107, "Manhattan", "Gramercy", "Yellow Zone"),
+            (48, "Manhattan", "Clinton East", "Yellow Zone"),
+            (161, "Manhattan", "Midtown Center", "Yellow Zone"),
+            (170, "Manhattan", "Murray Hill", "Yellow Zone"),
+            (142, "Manhattan", "Lincoln Square East", "Yellow Zone"),
+            (163, "Manhattan", "Midtown North", "Yellow Zone"),
+            (237, "Manhattan", "Upper East Side South", "Yellow Zone"),
+        ],
+        columns=["LocationID", "Borough", "Zone", "service_zone"],
+    )
+    start_local = datetime(2025, 1, 6, 0, 0, tzinfo=NYC_TZ)
+    utc_start = start_local.astimezone(timezone.utc)
+    times = [(utc_start + timedelta(hours=h)).strftime("%Y-%m-%dT%H:00") for h in range(50)]
+    w_json = tmp_path / "om.json"
+    w_json.write_text(
+        json.dumps(
+            {
+                "hourly": {
+                    "time": times,
+                    "temperature_2m": [5.0] * len(times),
+                    "precipitation": [0.0] * len(times),
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    weather_df = parse_open_meteo_hourly(w_json)
+    pu_ids = [68, 90, 107, 48, 161, 170, 142, 163, 237]
+    records: list[dict[str, object]] = []
+    for h in range(48):
+        for k in range(10):
+            pu = pu_ids[(h + k) % len(pu_ids)]
+            do = pu_ids[(h + k + 1) % len(pu_ids)]
+            pu_dt = start_local + timedelta(hours=h, minutes=(k * 3) % 30)
+            do_dt = pu_dt + timedelta(minutes=8)
+            records.append(
+                {
+                    "pickup_epoch": int(pu_dt.timestamp()),
+                    "dropoff_epoch": int(do_dt.timestamp()),
+                    "pu_id": pu,
+                    "do_id": do,
+                    "trip_distance_mi": 1.5,
+                }
+            )
+    trips_df = pd.DataFrame(records).sort_values(["pickup_epoch", "pu_id"]).reset_index(drop=True)
+    bundle = build_nyc_dataset_from_frames(
+        trips_df, lookup_df, weather_df, cfg, city=city, mode="smoke", hours=48
+    )
+    nyc_dir = tmp_path / "nyc_data"
+    save_nyc_dataset_bundle(bundle, nyc_dir, run_id="nyc_integ_smoke")
+
+    exp_out = tmp_path / "nyc_exp"
+    summary = run_experiment_suite(
+        checkpoint_dir=ckpt_dir,
+        output_dir=exp_out,
+        run_id="nyc_suite_smoke",
+        device="cpu",
+        scenarios=["normal"],
+        seeds=[101],
+        duration_s=300,
+        run_driver_sensitivity=False,
+        run_supply_sensitivity=False,
+        replay_scenarios=["normal"],
+        replay_seed=101,
+        nyc_data_dir=nyc_dir,
+        nyc_demand_scale=0.5,
+        default_taxis=5,
+    )
+    assert summary["data_source"] == "nyc_tlc_yellow_2025"
+    assert summary["base_taxis"] == 5
+    assert summary["is_test_fixture"] is False
+    assert "C_minus_B_roi" in summary["paired_comparisons"]["normal:medium:t5"]
+    assert (exp_out / "_SUCCEEDED").exists()

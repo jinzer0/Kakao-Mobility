@@ -1,0 +1,73 @@
+schema_version: "1.0.0"
+source: "nyc_tlc_yellow_2025"
+city_config_path: "configs/city.yaml"
+timezone: "America/New_York"
+raw_cache_dir: "outputs/nyc_raw"
+tlc_base_url: "https://d37ci6vzurychx.cloudfront.net/trip-data"
+zone_lookup_url: "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv"
+
+months:
+  - "2025-01"
+  - "2025-02"
+  - "2025-03"
+  - "2025-04"
+  - "2025-05"
+
+# 18 full contiguous weeks starting Monday 2025-01-06 00:00 EST -> 2025-05-12 00:00 EDT
+# 12w train (24,192 bins) / 3w val (6,048 bins) / 3w test (6,048 bins) = 36,288 5-min bins
+start_time: "2025-01-06T00:00:00-05:00"
+step_s: 300
+periods:
+  full_weeks: 18
+  smoke_hours: 24
+
+seed: 20250106
+max_wait_s: 600
+
+# 9 geographically contiguous Manhattan Yellow Taxi Zones mapped onto canonical 3x3 grid:
+# Row 2 (North): Lincoln Square East (142) | Midtown North (163) | Upper East Side South (237)
+# Row 1 (Mid):   Clinton East (48)         | Midtown Center (161)| Murray Hill (170)
+# Row 0 (South): East Chelsea (68)         | Flatiron (90)       | Gramercy (107)
+zone_grid_mapping:
+  "(0,0)":
+    location_ids: [68]
+    name: "East Chelsea"
+  "(0,1)":
+    location_ids: [90]
+    name: "Flatiron"
+  "(0,2)":
+    location_ids: [107]
+    name: "Gramercy"
+  "(1,0)":
+    location_ids: [48]
+    name: "Clinton East"
+  "(1,1)":
+    location_ids: [161]
+    name: "Midtown Center"
+  "(1,2)":
+    location_ids: [170]
+    name: "Murray Hill"
+  "(2,0)":
+    location_ids: [142]
+    name: "Lincoln Square East"
+  "(2,1)":
+    location_ids: [163]
+    name: "Midtown North"
+  "(2,2)":
+    location_ids: [237]
+    name: "Upper East Side South"
+
+# Real hourly NYC Central Park weather via Open-Meteo Historical Archive API (free, no key)
+weather:
+  archive_url: "https://archive-api.open-meteo.com/v1/archive"
+  latitude: 40.7831
+  longitude: -73.9712
+  forecast_temp_noise_std: 1.2
+  forecast_precip_rel_noise: 0.25
+
+# US Federal Holidays in 2025 (NYC local dates)
+holidays:
+  - "2025-01-01"
+  - "2025-01-20"
+  - "2025-02-17"
+  - "2025-05-26"

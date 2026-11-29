@@ -27,7 +27,10 @@ from module4_dispatch.incentives import (
     allocate_round_incentives,
     compute_zone_incentives,
 )
-from module4_dispatch.metrics import paired_difference_ci
+from module4_dispatch.metrics import (
+    compute_cost_per_incremental_completed_ride,
+    paired_difference_ci,
+)
 from module4_dispatch.policies import (
     DispatchConfig,
     DynamicIncentivePolicy,
@@ -317,3 +320,72 @@ def test_all_six_scenarios_closed_loop_and_paired_ci(tmp_path: Path) -> None:
     assert ci.n_pairs == 3
     assert ci.mean_diff == pytest.approx(-4.0)
     assert ci.ci_95_high is not None and ci.ci_95_high < 0.0
+
+
+def test_extended_dispatch_kpis_and_roi_accounting() -> None:
+    city = load_city_config("configs/city.yaml")
+    cfg = DispatchConfig()
+    spec = override_scenario_duration(default_scenario_spec("concentrated_demand"), 600)
+    calls = generate_scenario_calls(city, spec, master_seed=101)
+
+    res_b = run_closed_loop(
+        city_config=city,
+        scenario=spec,
+        policy_name="B_reposition_zero_bonus",
+        master_seed=101,
+        run_id="ext_kpi_b",
+        dispatch_config=cfg,
+        calls=calls,
+    )
+    res_c = run_closed_loop(
+        city_config=city,
+        scenario=spec,
+        policy_name="C_dynamic_incentive",
+        master_seed=101,
+        run_id="ext_kpi_c",
+        dispatch_config=cfg,
+        calls=calls,
+    )
+
+    for res in (res_b, res_c):
+        k = res.kpis
+        assert k.completed_calls == k.completed_count
+        assert k.utilization == pytest.approx(k.busy_utilization)
+        assert k.deadhead_ratio == k.empty_distance_ratio
+        assert k.incentive_cost == pytest.approx(k.total_incentive_cost)
+        assert k.incentive_reserved == pytest.approx(k.incentive_cost + k.incentive_refunded)
+        assert (
+            k.reposition_productive_count + k.reposition_wasted_count
+            == k.reposition_accepted_count
+        )
+        assert k.reposition_empty_distance_m >= 0.0
+        assert k.reposition_empty_distance_m <= k.empty_distance_m + 1e-6
+        assert k.mean_demand_per_zone >= 0.0
+        assert k.mean_supply_per_zone >= 0.0
+        assert k.mean_pressure >= 0.0
+        assert k.zone_shortage_std >= 0.0
+        if k.boarded_count > 0:
+            assert k.mean_dispatch_time_s is not None and k.mean_dispatch_time_s >= 0.0
+            assert (
+                k.p95_dispatch_time_s is not None
+                and k.p95_dispatch_time_s >= k.mean_dispatch_time_s
+            )
+            assert (
+                k.p99_wait_s is not None
+                and k.p95_wait_s is not None
+                and k.p99_wait_s >= k.p95_wait_s
+            )
+            assert k.mean_pickup_distance_m is not None and k.mean_pickup_distance_m >= 0.0
+            assert (
+                k.p95_pickup_distance_m is not None
+                and k.p95_pickup_distance_m >= k.mean_pickup_distance_m
+            )
+
+    roi = compute_cost_per_incremental_completed_ride([res_c.kpis], [res_b.kpis])
+    assert roi["n_pairs"] == 1
+    assert roi["incremental_incentive_cost_sum"] == pytest.approx(
+        res_c.kpis.incentive_cost - res_b.kpis.incentive_cost
+    )
+    assert roi["incremental_completed_rides_sum"] == (
+        res_c.kpis.completed_calls - res_b.kpis.completed_calls
+    )

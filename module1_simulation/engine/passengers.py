@@ -28,6 +28,7 @@ class PassengerState:
     cancellation_reason: str | None = None
     wait_s: float = 0.0
     trip_distance_m: float = 0.0
+    pickup_distance_m: float | None = None
 
     def __post_init__(self) -> None:
         validate_call_id(self.call_record.call_id)

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -60,6 +61,7 @@ class PreprocessingState:
     scaled_mask: tuple[bool, ...]
     train_medians: dict[str, float]
     holidays: tuple[str, ...]
+    timezone: str = "Asia/Seoul"
 
     def transform_2d(self, features_2d: np.ndarray) -> np.ndarray:
         """Apply frozen train-only standardization to [T, 120] float32 array."""
@@ -100,6 +102,7 @@ class PreprocessingState:
             "scaled_mask": [bool(v) for v in self.scaled_mask],
             "train_medians": {k: float(v) for k, v in self.train_medians.items()},
             "holidays": list(self.holidays),
+            "timezone": self.timezone,
         }
 
     @classmethod
@@ -121,6 +124,7 @@ class PreprocessingState:
             scaled_mask=tuple(bool(x) for x in payload["scaled_mask"]),
             train_medians={str(k): float(v) for k, v in payload["train_medians"].items()},
             holidays=tuple(str(x) for x in payload.get("holidays", [])),
+            timezone=str(payload.get("timezone", "Asia/Seoul")),
         )
 
 
@@ -155,6 +159,7 @@ def fit_preprocessing_state(
     city_config_hash: str,
     step_s: int = 300,
     holidays: tuple[str, ...] = (),
+    timezone: str = "Asia/Seoul",
 ) -> PreprocessingState:
     """Fit imputation medians and standard scaler strictly on the TRAIN split only."""
     if raw_features_train.ndim != 2 or raw_features_train.shape[1] != NUM_FEATURES:
@@ -201,6 +206,7 @@ def fit_preprocessing_state(
         scaled_mask=scaled_mask,
         train_medians=medians,
         holidays=holidays,
+        timezone=timezone,
     )
 
 
@@ -223,6 +229,8 @@ def preprocess_tables(
     tf = SpatialTransformer(city)
     step_s = int(features_cfg.get("step_s", 300))
     holidays = tuple(str(h) for h in features_cfg.get("holidays", []))
+    tz_name = str(features_cfg.get("timezone", "Asia/Seoul"))
+    feature_tz = ZoneInfo(tz_name)
 
     axis_df, counts_raw, calls_missing = aggregate_calls_to_grid(
         calls_df,
@@ -259,6 +267,7 @@ def preprocess_tables(
         city_config_hash=city_hash,
         step_s=step_s,
         holidays=holidays,
+        timezone=tz_name,
     )
 
     raw_features_2d, targets_2d = build_feature_matrix(
@@ -269,6 +278,7 @@ def preprocess_tables(
         tf=tf,
         holidays=set(holidays),
         fallback_medians=prelim_state.train_medians,
+        feature_tz=feature_tz,
     )
 
     # Fit standard scaler strictly on train split rows only!
@@ -281,6 +291,7 @@ def preprocess_tables(
         city_config_hash=city_hash,
         step_s=step_s,
         holidays=holidays,
+        timezone=tz_name,
     )
     scaled_2d = state.transform_2d(raw_features_2d)
 
@@ -360,6 +371,7 @@ def build_inference_tensor(
         tf=tf,
         holidays=set(state.holidays),
         fallback_medians=state.train_medians,
+        feature_tz=ZoneInfo(state.timezone),
     )
     scaled_2d = state.transform_2d(raw_2d)
     window = scaled_2d[-HISTORY_WINDOW_STEPS:, :][None, :, :]
@@ -448,7 +460,9 @@ def run_preprocessing_pipeline(
         feature_schema_hash=FEATURE_SCHEMA_HASH,
         git_sha=git_sha,
         master_seed=int(meta.get("seed", 0)),
-        data_version=f"synth_{meta.get('mode', 'unknown')}_seed{meta.get('seed', 0)}",
+        data_version=str(
+            meta.get("source") or f"synth_{meta.get('mode', 'unknown')}_seed{meta.get('seed', 0)}"
+        ),
         artifacts={
             "preprocessing_state": str(state_path),
             "dataset_splits": str(splits_path),

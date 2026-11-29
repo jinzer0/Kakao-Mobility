@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
@@ -119,11 +120,13 @@ class HistoricalSeasonalMeanBaseline(_BaseBaseline):
         slot_means: np.ndarray,  # [7, slots_per_day, 9]
         global_zone_means: np.ndarray,  # [9]
         step_s: int = 300,
+        timezone: str = "Asia/Seoul",
     ) -> None:
         self.slot_means = slot_means.astype(np.float32)
         self.global_zone_means = global_zone_means.astype(np.float32)
         self.step_s = step_s
         self.slots_per_day = slot_means.shape[1]
+        self.timezone = timezone
 
     @classmethod
     def fit_on_train(
@@ -132,15 +135,17 @@ class HistoricalSeasonalMeanBaseline(_BaseBaseline):
         issued_at_train: Sequence[str],
         *,
         step_s: int = 300,
+        timezone: str = "Asia/Seoul",
     ) -> HistoricalSeasonalMeanBaseline:
         """Fit seasonal lookup table strictly on the training split."""
+        tz = ZoneInfo(timezone)
         slots_per_day = 86400 // step_s
         sums = np.zeros((7, slots_per_day, NUM_ZONES), dtype=np.float64)
         counts = np.zeros((7, slots_per_day), dtype=np.int64)
         for b_idx, ts_str in enumerate(issued_at_train):
             issued_dt = parse_kst_timestamp(ts_str)
             for h in range(FORECAST_HORIZON_STEPS):
-                target_start = issued_dt + timedelta(seconds=h * step_s)
+                target_start = (issued_dt + timedelta(seconds=h * step_s)).astimezone(tz)
                 dow = target_start.weekday()
                 sec_in_day = (
                     target_start.hour * 3600 + target_start.minute * 60 + target_start.second
@@ -157,7 +162,12 @@ class HistoricalSeasonalMeanBaseline(_BaseBaseline):
                     slot_means[d, s] = (sums[d, s] / counts[d, s]).astype(np.float32)
                 else:
                     slot_means[d, s] = global_means.astype(np.float32)
-        return cls(slot_means=slot_means, global_zone_means=global_means, step_s=step_s)
+        return cls(
+            slot_means=slot_means,
+            global_zone_means=global_means,
+            step_s=step_s,
+            timezone=timezone,
+        )
 
     def predict_batch_array(
         self,
@@ -176,11 +186,12 @@ class HistoricalSeasonalMeanBaseline(_BaseBaseline):
 
         if len(issued_at) != batch_size:
             raise ValueError("issued_at length must match batch size")
+        tz = ZoneInfo(self.timezone)
         out = np.empty((batch_size, FORECAST_HORIZON_STEPS, NUM_ZONES), dtype=np.float32)
         for b_idx, ts_str in enumerate(issued_at):
             issued_dt = parse_kst_timestamp(ts_str)
             for h in range(FORECAST_HORIZON_STEPS):
-                target_start = issued_dt + timedelta(seconds=h * self.step_s)
+                target_start = (issued_dt + timedelta(seconds=h * self.step_s)).astimezone(tz)
                 dow = target_start.weekday()
                 sec_in_day = (
                     target_start.hour * 3600 + target_start.minute * 60 + target_start.second

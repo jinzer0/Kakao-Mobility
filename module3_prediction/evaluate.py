@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
@@ -31,6 +32,7 @@ def evaluate_predictions(
     *,
     issued_at: Sequence[str] | None = None,
     event_active_mask: np.ndarray | None = None,
+    timezone: str = "Asia/Seoul",
 ) -> dict[str, Any]:
     """Compute overall, per-zone, per-horizon, per-hour, and per-event metrics (V07)."""
     yt = np.asarray(y_true, dtype=np.float64)
@@ -55,7 +57,11 @@ def evaluate_predictions(
 
     per_hour: dict[str, dict[str, Any]] = {}
     if issued_at is not None and len(issued_at) == len(yt):
-        hours = np.array([parse_kst_timestamp(ts).hour for ts in issued_at], dtype=np.int64)
+        tz = ZoneInfo(timezone)
+        hours = np.array(
+            [parse_kst_timestamp(ts).astimezone(tz).hour for ts in issued_at],
+            dtype=np.int64,
+        )
         for hr in range(24):
             mask = hours == hr
             if np.any(mask):
@@ -303,6 +309,7 @@ def generate_evaluation_plots(
     model_evals: dict[str, dict[str, Any]],
     best_model_name: str,
     issued_at: Sequence[str] | None = None,
+    timezone: str = "Asia/Seoul",
 ) -> dict[str, str]:
     """Write SVG evaluation plots (and optional PNG if matplotlib is installed)."""
     fdir = Path(figures_dir)
@@ -312,8 +319,12 @@ def generate_evaluation_plots(
     # 1. Actual vs Predicted in hub zone (1,1) for horizon h=1 over up to 144 points
     z_idx = ZONE_IDS.index("(1,1)")
     n_plot = min(144, len(y_true))
+    tz = ZoneInfo(timezone)
     x_labels = (
-        [parse_kst_timestamp(ts).strftime("%m-%d %H:%M") for ts in issued_at[:n_plot]]
+        [
+            parse_kst_timestamp(ts).astimezone(tz).strftime("%m-%d %H:%M")
+            for ts in issued_at[:n_plot]
+        ]
         if issued_at is not None and len(issued_at) >= n_plot
         else [str(i) for i in range(n_plot)]
     )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -62,6 +63,7 @@ def build_feature_matrix(
     tf: SpatialTransformer,
     holidays: set[str] | None = None,
     fallback_medians: dict[str, float] | None = None,
+    feature_tz: ZoneInfo | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Construct raw (unscaled) [T, 120] feature matrix and [T, 9] clean target array.
 
@@ -135,7 +137,8 @@ def build_feature_matrix(
         feat[:, base_col + 11] = external.event_intensity[:, z].astype(np.float32)
 
     holiday_set = holidays or set()
-    dts = axis_df["bin_start_dt"].tolist()
+    raw_dts = axis_df["bin_start_dt"].tolist()
+    dts = [dt.astimezone(feature_tz) for dt in raw_dts] if feature_tz is not None else raw_dts
     hours = np.array([dt.hour + dt.minute / 60.0 for dt in dts], dtype=np.float64)
     dows = np.array([dt.weekday() for dt in dts], dtype=np.float64)
     is_weekend = (dows >= 5.0).astype(np.float32)

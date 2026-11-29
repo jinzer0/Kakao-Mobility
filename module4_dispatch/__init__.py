@@ -19,6 +19,7 @@ from module4_dispatch.matching import MatchingResult, match_waiting_calls
 from module4_dispatch.metrics import (
     DispatchKPIs,
     PairedComparisonResult,
+    compute_cost_per_incremental_completed_ride,
     compute_dispatch_kpis,
     paired_difference_ci,
 )
@@ -73,6 +74,7 @@ __all__ = [
     "allocate_round_incentives",
     "build_policy",
     "compute_acceptance_probability",
+    "compute_cost_per_incremental_completed_ride",
     "compute_dispatch_kpis",
     "compute_zone_incentives",
     "compute_zone_pressure",

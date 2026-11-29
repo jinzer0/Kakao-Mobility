@@ -1,12 +1,12 @@
-"""Coordinator G3/G4 closed-loop experiment runner using W1 real CheckpointForecastProvider.
+"""Closed-loop A/B/C experiment runner supporting synthetic & real NYC TLC test-split windows.
 
 Runs paired multi-seed A/B/C policy comparisons across:
-- 6 base scenarios x 10 seeds x Policies A/B/C
+- 6 scenarios x N seeds x Policies A/B/C
 - Driver-response sensitivity sweep (none / low / medium / high)
-- Supply sensitivity sweep (taxi_fleet_sizes: 2, 3, 5)
+- Supply sensitivity sweep (e.g., 2, 3, 5 or 3, 5, 10 taxis)
 - Representative replay JSONL exports for Mac Unity visual verification
 
-Strictly uses W1's trained CheckpointForecastProvider (is_test_fixture=False) and fails
+Strictly uses trained CheckpointForecastProvider (is_test_fixture=False) and fails
 closed if a fixture provider is detected or any run fails.
 """
 
@@ -23,8 +23,10 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import numpy as np
+import pandas as pd
 
 from common.errors import RunStatus, SchemaValidationError
 from common.features import (
@@ -34,19 +36,26 @@ from common.features import (
     NUM_ZONES,
 )
 from common.ids_time import parse_kst_timestamp
-from common.protocols import ForecastBatch, ForecastProvider
+from common.protocols import CallRecord, ForecastBatch, ForecastProvider
+from common.rng import KeyedRandomContext
 from common.spatial import (
     ZONE_INDEX,
     CityConfig,
     compute_city_config_hash,
     load_city_config,
 )
-from common.storage import sha256_file, write_json
+from common.storage import read_json, read_parquet, sha256_file, write_json
+from module1_simulation.engine.vehicles import ObstacleSpec
 from module1_simulation.engine.world import TrafficWorld
-from module2_preprocessing.pipeline import PreprocessingState
+from module2_preprocessing.pipeline import PreprocessingState, build_inference_tensor
 from module3_prediction.predict import CheckpointForecastProvider
 from module4_dispatch.driver_response import SensitivityLevel
-from module4_dispatch.metrics import DispatchKPIs, PairedComparisonResult, paired_difference_ci
+from module4_dispatch.metrics import (
+    DispatchKPIs,
+    PairedComparisonResult,
+    compute_cost_per_incremental_completed_ride,
+    paired_difference_ci,
+)
 from module4_dispatch.policies import DispatchConfig, load_dispatch_config
 from module4_dispatch.runner import (
     PolicyName,
@@ -81,8 +90,9 @@ _NEIGHBOR_INDICES: tuple[tuple[int, ...], ...] = tuple(
 class RealModelGuardProvider(ForecastProvider):
     """Wraps CheckpointForecastProvider and enforces non-fixture real model predictions."""
 
-    def __init__(self, inner: CheckpointForecastProvider) -> None:
+    def __init__(self, inner: CheckpointForecastProvider, *, demand_scale: float = 1.0) -> None:
         self.inner = inner
+        self.demand_scale = float(demand_scale)
         self.call_count = 0
 
     @property
@@ -109,6 +119,18 @@ class RealModelGuardProvider(ForecastProvider):
                 "Fixture forecast detected during G3/G4 closed-loop execution"
             )
         self.call_count += 1
+        if self.demand_scale != 1.0:
+            scaled = (batch.to_numpy().astype(np.float64) * self.demand_scale).tolist()
+            return ForecastBatch(
+                issued_at=batch.issued_at,
+                predictions=scaled,
+                step_s=batch.step_s,
+                zone_order=batch.zone_order,
+                model_version=batch.model_version,
+                data_version=batch.data_version,
+                feature_schema_hash=batch.feature_schema_hash,
+                is_test_fixture=False,
+            )
         return batch
 
 
@@ -125,9 +147,8 @@ def make_closed_loop_history_builder(
     step_s = state.step_s
     start_dt = parse_kst_timestamp(scenario.start_time)
     hotspot_idx = ZONE_INDEX[scenario.hotspot_zone]
+    feature_tz = ZoneInfo(state.timezone)
 
-    # Pre-window baseline counts per 5-min bin (before simulation start)
-    # Reflects known steady-state rate before sim start (not future unannounced surges)
     base_rate_per_bin = scenario.call_rate_per_min * (step_s / 60.0)
     pre_counts = np.full(
         NUM_ZONES,
@@ -153,7 +174,6 @@ def make_closed_loop_history_builder(
         elapsed_s = max(0, int((as_of_dt - start_dt).total_seconds()))
         completed_sim_bins = elapsed_s // step_s
 
-        # Aggregate strictly observed calls up to current_tick into 5-min bins
         sim_bin_counts = np.zeros((max(1, completed_sim_bins + 1), NUM_ZONES), dtype=np.float32)
         for pax in world.passengers.values():
             if pax.requested_tick <= current_tick:
@@ -163,11 +183,9 @@ def make_closed_loop_history_builder(
                     z_idx = ZONE_INDEX[pax.call_record.origin_zone_id]
                     sim_bin_counts[b_idx, z_idx] += 1.0
 
-        # Build 24-step history ending at as_of_dt
         raw = np.zeros((1, HISTORY_WINDOW_STEPS, NUM_FEATURES), dtype=np.float32)
         series = np.zeros((HISTORY_WINDOW_STEPS, NUM_ZONES), dtype=np.float32)
         for h in range(HISTORY_WINDOW_STEPS):
-            # h = HISTORY_WINDOW_STEPS - 1 is the most recent completed/current bin
             steps_back = HISTORY_WINDOW_STEPS - 1 - h
             sim_idx = completed_sim_bins - steps_back
             if sim_idx < 0:
@@ -177,7 +195,7 @@ def make_closed_loop_history_builder(
 
         for h in range(HISTORY_WINDOW_STEPS):
             steps_back = HISTORY_WINDOW_STEPS - 1 - h
-            bin_dt = as_of_dt - timedelta(seconds=steps_back * step_s)
+            bin_dt = (as_of_dt - timedelta(seconds=steps_back * step_s)).astimezone(feature_tz)
             counts_h = series[h]
 
             for z_idx in range(NUM_ZONES):
@@ -193,19 +211,18 @@ def make_closed_loop_history_builder(
                 evt_int = 1.0 if (scenario.announced_event and z_idx == hotspot_idx) else 0.0
 
                 raw[0, h, base_col + 0] = c_now
-                raw[0, h, base_col + 1] = 0.0  # calls_missing
+                raw[0, h, base_col + 1] = 0.0
                 raw[0, h, base_col + 2] = c_lag1
                 raw[0, h, base_col + 3] = c_lag3
                 raw[0, h, base_col + 4] = c_lag6
                 raw[0, h, base_col + 5] = c_lag12
-                raw[0, h, base_col + 6] = float(pre_counts[z_idx])  # calls_lag_288
-                raw[0, h, base_col + 7] = float(pre_counts[z_idx])  # calls_lag_2016
+                raw[0, h, base_col + 6] = float(pre_counts[z_idx])
+                raw[0, h, base_col + 7] = float(pre_counts[z_idx])
                 raw[0, h, base_col + 8] = ma6
                 raw[0, h, base_col + 9] = ma12
                 raw[0, h, base_col + 10] = nbr_mean
                 raw[0, h, base_col + 11] = evt_int
 
-            # Global features (indices 108..119)
             hour_f = bin_dt.hour + bin_dt.minute / 60.0
             dow_f = float(bin_dt.weekday())
             g_off = NUM_ZONES * 12
@@ -217,14 +234,220 @@ def make_closed_loop_history_builder(
             raw[0, h, g_off + 5] = 1.0 if bin_dt.date().isoformat() in holidays else 0.0
             raw[0, h, g_off + 6] = temp_default
             raw[0, h, g_off + 7] = float(scenario.weather_rain_mm)
-            raw[0, h, g_off + 8] = 0.0  # weather_missing
+            raw[0, h, g_off + 8] = 0.0
             raw[0, h, g_off + 9] = congestion_base
-            raw[0, h, g_off + 10] = 0.0  # traffic_missing
-            raw[0, h, g_off + 11] = 0.0  # event_missing
+            raw[0, h, g_off + 10] = 0.0
+            raw[0, h, g_off + 11] = 0.0
 
         return state.transform_3d(raw)
 
     return _build
+
+
+class _NYCRealTestContext:
+    """Loaded real NYC TLC test-split tables for leak-free closed-loop benchmarking."""
+
+    def __init__(self, nyc_data_dir: Path, city_config_path: Path | str) -> None:
+        self.data_dir = nyc_data_dir
+        self.city_config_path = city_config_path
+        self.meta = read_json(nyc_data_dir / "metadata.json")
+        self.tz = ZoneInfo(str(self.meta.get("timezone", "America/New_York")))
+        self.calls_df = read_parquet(nyc_data_dir / "calls.parquet")
+        self.weather_df = read_parquet(nyc_data_dir / "weather.parquet")
+        self.events_df = read_parquet(nyc_data_dir / "events.parquet")
+        self.traffic_df = read_parquet(nyc_data_dir / "traffic.parquet")
+        bin_obs_path = nyc_data_dir / "bin_observations.parquet"
+        self.bin_obs_df = read_parquet(bin_obs_path) if bin_obs_path.exists() else None
+
+        # Precompute UTC epochs for fast causal slicing
+        self.call_epochs = (
+            pd.to_datetime(self.calls_df["requested_at"], utc=True)
+            .dt.as_unit("ns")
+            .astype("int64")
+            // 1_000_000_000
+        ).to_numpy()
+        self.start_dt = parse_kst_timestamp(str(self.meta["start_time"]))
+        self.end_dt = parse_kst_timestamp(str(self.meta["end_time"]))
+        total_bins = int(self.meta["num_bins"])
+        step_s = int(self.meta.get("step_s", 300))
+        # Last 3 weeks (or last 1/6 of dataset) is strictly the untouched test split
+        test_bins = min(total_bins, max(12, 3 * 7 * 288)) if total_bins >= 36_288 else max(
+            12, total_bins // 6
+        )
+        self.test_start_dt = self.end_dt - timedelta(seconds=test_bins * step_s)
+
+        # Index rainy hours in test split from observed Open-Meteo weather
+        obs_w = self.weather_df.loc[self.weather_df["record_type"] == "observed"].copy()
+        w_ts = pd.to_datetime(obs_w["valid_at"], utc=True)
+        test_utc = pd.Timestamp(self.test_start_dt).tz_convert("UTC")
+        rain_w = obs_w.loc[(w_ts >= test_utc) & (obs_w["precip_mm"] > 0.0)]
+        self.rain_timestamps = [parse_kst_timestamp(str(t)) for t in rain_w["valid_at"].tolist()]
+
+    def select_window_and_calls(
+        self,
+        scenario_name: ScenarioName,
+        *,
+        seed: int,
+        duration_s: int,
+        demand_scale: float,
+        num_taxis: int,
+        state: PreprocessingState,
+    ) -> tuple[ScenarioSpec, list[CallRecord], Callable[[datetime, TrafficWorld], np.ndarray]]:
+        """Select a deterministic real NYC test-split 30m window + thinned CallRecords."""
+        test_start_local = self.test_start_dt.astimezone(self.tz)
+        test_end_local = self.end_dt.astimezone(self.tz)
+
+        # Build candidate local dates inside test split
+        days: list[datetime] = []
+        cur = datetime(
+            test_start_local.year, test_start_local.month, test_start_local.day, tzinfo=self.tz
+        )
+        while cur + timedelta(days=1) <= test_end_local:
+            if cur >= test_start_local:
+                days.append(cur)
+            cur += timedelta(days=1)
+        if not days:
+            days = [test_start_local]
+
+        weekdays = [d for d in days if d.weekday() < 5] or days
+        weekends_nights = [d for d in days if d.weekday() in (4, 5)] or days
+
+        rain_mm = 0.0
+        speed_scale = 1.0
+        obstacles: tuple[ObstacleSpec, ...] = ()
+        if scenario_name == "normal":
+            chosen = weekdays[seed % len(weekdays)]
+            win_start = chosen.replace(hour=13, minute=30)
+        elif scenario_name == "concentrated_demand":
+            chosen = weekdays[seed % len(weekdays)]
+            win_start = chosen.replace(hour=18, minute=0)
+        elif scenario_name == "rain":
+            if self.rain_timestamps:
+                chosen_rain = self.rain_timestamps[seed % len(self.rain_timestamps)].astimezone(
+                    self.tz
+                )
+                win_start = chosen_rain.replace(minute=0, second=0, microsecond=0)
+            else:
+                chosen = weekdays[seed % len(weekdays)]
+                win_start = chosen.replace(hour=18, minute=0)
+            rain_mm = 8.0
+            speed_scale = 0.82
+        elif scenario_name == "announced_event":
+            chosen = weekdays[seed % len(weekdays)]
+            win_start = chosen.replace(hour=8, minute=30)
+        elif scenario_name == "unannounced_event":
+            chosen = weekends_nights[seed % len(weekends_nights)]
+            win_start = chosen.replace(hour=23, minute=0)
+        elif scenario_name == "obstacle":
+            chosen = weekdays[seed % len(weekdays)]
+            win_start = chosen.replace(hour=17, minute=30)
+            obstacles = (
+                ObstacleSpec(
+                    obstacle_id="obs_01",
+                    asset_type="obs_kickboard",
+                    edge_id="E_N1_0_to_N1_1",
+                    offset_m=45.0,
+                    lane_index=0,
+                    length_m=4.0,
+                    blocks_lane=True,
+                ),
+                ObstacleSpec(
+                    obstacle_id="obs_02",
+                    asset_type="road_cone_barrier",
+                    edge_id="E_N2_2_to_N1_2",
+                    offset_m=55.0,
+                    lane_index=0,
+                    length_m=5.0,
+                    blocks_lane=True,
+                ),
+            )
+        else:
+            raise ValueError(f"Unknown scenario_name: {scenario_name!r}")
+
+        if win_start < self.test_start_dt:
+            win_start = self.test_start_dt
+        if win_start + timedelta(seconds=duration_s) > self.end_dt:
+            win_start = self.end_dt - timedelta(seconds=duration_s)
+
+        win_start_ep = int(win_start.timestamp())
+        win_end_ep = win_start_ep + duration_s
+        mask = (self.call_epochs >= win_start_ep) & (self.call_epochs < win_end_ep)
+        sub_df = self.calls_df.loc[mask].copy()
+
+        # Deterministic thinning of real NYC calls to match 3x3 fleet scale
+        rng = KeyedRandomContext(
+            master_seed=seed, namespace=f"nyc_thin_{scenario_name}"
+        ).generator_for(vehicle_id="nyc_calls", decision_tick=0, event_type="subsample")
+        if len(sub_df) > 0 and demand_scale < 1.0:
+            keep = rng.random(len(sub_df)) < demand_scale
+            if not np.any(keep):
+                keep[0] = True
+            sub_df = sub_df.loc[keep].copy()
+
+        calls: list[CallRecord] = []
+        for row in sub_df.to_dict("records"):
+            calls.append(
+                CallRecord(
+                    call_id=str(row["call_id"]),
+                    requested_at=str(row["requested_at"]),
+                    origin_x_m=float(row["origin_x_m"]),
+                    origin_z_m=float(row["origin_z_m"]),
+                    origin_lat=float(row["origin_lat"]),
+                    origin_lon=float(row["origin_lon"]),
+                    origin_zone_id=str(row["origin_zone_id"]),
+                    origin_geohash=str(row["origin_geohash"]),
+                    dest_x_m=float(row["dest_x_m"]),
+                    dest_z_m=float(row["dest_z_m"]),
+                    dest_lat=float(row["dest_lat"]),
+                    dest_lon=float(row["dest_lon"]),
+                    dest_zone_id=str(row["dest_zone_id"]),
+                    dest_geohash=str(row["dest_geohash"]),
+                    max_wait_s=int(row["max_wait_s"]),
+                    is_synthetic=False,
+                    is_test_fixture=False,
+                    seed=int(row["seed"]),
+                )
+            )
+        calls.sort(key=lambda c: (c.requested_at, c.call_id))
+
+        # Pre-slice historical tables strictly to [win_start - 8d, win_end] for fast causal lookup
+        hist_lo_ep = win_start_ep - 8 * 86400
+        hist_calls = self.calls_df.loc[
+            (self.call_epochs >= hist_lo_ep) & (self.call_epochs < win_end_ep)
+        ].copy()
+
+        spec = ScenarioSpec(
+            name=scenario_name,
+            start_time=win_start.isoformat(),
+            duration_s=duration_s,
+            call_rate_per_min=len(calls) / max(1.0, duration_s / 60.0),
+            hotspot_zone="(1,1)",
+            hotspot_share=0.35,
+            weather_rain_mm=rain_mm,
+            announced_event=(scenario_name == "announced_event"),
+            unannounced_event=(scenario_name == "unannounced_event"),
+            speed_scale=speed_scale,
+            obstacles=obstacles,
+            num_taxis=num_taxis,
+        )
+
+        def _real_history_builder(
+            as_of_dt: datetime, world: TrafficWorld
+        ) -> np.ndarray[Any, np.dtype[np.float32]]:
+            del world
+            return build_inference_tensor(
+                as_of_dt,
+                hist_calls,
+                weather_df=self.weather_df,
+                events_df=self.events_df,
+                traffic_df=self.traffic_df,
+                bin_observations_df=self.bin_obs_df,
+                state=state,
+                city_config_path=self.city_config_path,
+                strict_raise_on_future=False,
+            )
+
+        return spec, calls, _real_history_builder
 
 
 def _git_sha() -> str:
@@ -255,22 +478,44 @@ def _kpi_to_row(
         "seed": res.master_seed,
         "total_calls": k.total_calls,
         "completed_count": k.completed_count,
+        "completed_calls": k.completed_calls,
         "boarded_count": k.boarded_count,
         "abandoned_count": k.abandoned_count,
         "unserved_at_end_count": k.unserved_at_end_count,
         "unserved_rate": k.unserved_rate,
+        "mean_dispatch_time_s": k.mean_dispatch_time_s,
+        "p95_dispatch_time_s": k.p95_dispatch_time_s,
         "mean_wait_s": k.mean_wait_s,
         "p95_wait_s": k.p95_wait_s,
+        "p99_wait_s": k.p99_wait_s,
         "wait_cap_s": k.wait_cap_s,
+        "mean_pickup_distance_m": k.mean_pickup_distance_m,
+        "p95_pickup_distance_m": k.p95_pickup_distance_m,
+        "reposition_empty_distance_m": k.reposition_empty_distance_m,
         "empty_distance_m": k.empty_distance_m,
         "occupied_distance_m": k.occupied_distance_m,
         "total_taxi_distance_m": k.total_taxi_distance_m,
         "empty_distance_ratio": k.empty_distance_ratio,
+        "deadhead_ratio": k.deadhead_ratio,
+        "utilization": k.utilization,
         "busy_utilization": k.busy_utilization,
         "occupied_utilization": k.occupied_utilization,
+        "mean_demand_per_zone": k.mean_demand_per_zone,
+        "mean_supply_per_zone": k.mean_supply_per_zone,
+        "mean_pressure": k.mean_pressure,
+        "zone_shortage_std": k.zone_shortage_std,
         "total_incentive_cost": k.total_incentive_cost,
+        "incentive_cost": k.incentive_cost,
+        "incentive_reserved": k.incentive_reserved,
+        "incentive_refunded": k.incentive_refunded,
         "incentive_payout_count": k.incentive_payout_count,
         "incentive_cancelled_count": k.incentive_cancelled_count,
+        "reposition_accepted_count": k.reposition_accepted_count,
+        "reposition_rejected_count": k.reposition_rejected_count,
+        "reposition_productive_count": k.reposition_productive_count,
+        "reposition_wasted_count": k.reposition_wasted_count,
+        "reposition_accept_rate": k.reposition_accept_rate,
+        "wasted_reposition_rate": k.wasted_reposition_rate,
         "driver_net_revenue_mean": k.driver_net_revenue_mean,
         "driver_net_revenue_std": k.driver_net_revenue_std,
         "remaining_budget": res.remaining_budget,
@@ -281,19 +526,24 @@ def _kpi_to_row(
 
 def _compute_paired_comparisons(
     by_policy: dict[PolicyName, list[DispatchKPIs]],
-) -> dict[str, list[dict[str, Any]]]:
+) -> dict[str, Any]:
     pairs: list[tuple[str, PolicyName, PolicyName]] = [
         ("B_minus_A", "B_reposition_zero_bonus", "A_baseline"),
         ("C_minus_A", "C_dynamic_incentive", "A_baseline"),
         ("C_minus_B", "C_dynamic_incentive", "B_reposition_zero_bonus"),
     ]
-    out: dict[str, list[dict[str, Any]]] = {}
+    out: dict[str, Any] = {}
     for label, treat, ctrl in pairs:
         if treat not in by_policy or ctrl not in by_policy:
             continue
         t_list = by_policy[treat]
         c_list = by_policy[ctrl]
         metrics: list[PairedComparisonResult] = [
+            paired_difference_ci(
+                [k.mean_dispatch_time_s for k in t_list],
+                [k.mean_dispatch_time_s for k in c_list],
+                metric_name="mean_dispatch_time_s",
+            ),
             paired_difference_ci(
                 [k.mean_wait_s for k in t_list],
                 [k.mean_wait_s for k in c_list],
@@ -305,14 +555,34 @@ def _compute_paired_comparisons(
                 metric_name="p95_wait_s",
             ),
             paired_difference_ci(
+                [k.p99_wait_s for k in t_list],
+                [k.p99_wait_s for k in c_list],
+                metric_name="p99_wait_s",
+            ),
+            paired_difference_ci(
+                [k.mean_pickup_distance_m for k in t_list],
+                [k.mean_pickup_distance_m for k in c_list],
+                metric_name="mean_pickup_distance_m",
+            ),
+            paired_difference_ci(
+                [k.reposition_empty_distance_m for k in t_list],
+                [k.reposition_empty_distance_m for k in c_list],
+                metric_name="reposition_empty_distance_m",
+            ),
+            paired_difference_ci(
+                [k.deadhead_ratio for k in t_list],
+                [k.deadhead_ratio for k in c_list],
+                metric_name="deadhead_ratio",
+            ),
+            paired_difference_ci(
                 [k.unserved_rate for k in t_list],
                 [k.unserved_rate for k in c_list],
                 metric_name="unserved_rate",
             ),
             paired_difference_ci(
-                [float(k.completed_count) for k in t_list],
-                [float(k.completed_count) for k in c_list],
-                metric_name="completed_count",
+                [float(k.completed_calls) for k in t_list],
+                [float(k.completed_calls) for k in c_list],
+                metric_name="completed_calls",
             ),
             paired_difference_ci(
                 [k.empty_distance_m for k in t_list],
@@ -320,17 +590,38 @@ def _compute_paired_comparisons(
                 metric_name="empty_distance_m",
             ),
             paired_difference_ci(
-                [k.total_incentive_cost for k in t_list],
-                [k.total_incentive_cost for k in c_list],
-                metric_name="total_incentive_cost",
+                [k.incentive_cost for k in t_list],
+                [k.incentive_cost for k in c_list],
+                metric_name="incentive_cost",
             ),
             paired_difference_ci(
                 [k.driver_net_revenue_mean for k in t_list],
                 [k.driver_net_revenue_mean for k in c_list],
                 metric_name="driver_net_revenue_mean",
             ),
+            paired_difference_ci(
+                [k.mean_pressure for k in t_list],
+                [k.mean_pressure for k in c_list],
+                metric_name="mean_pressure",
+            ),
+            paired_difference_ci(
+                [k.zone_shortage_std for k in t_list],
+                [k.zone_shortage_std for k in c_list],
+                metric_name="zone_shortage_std",
+            ),
+            paired_difference_ci(
+                [k.reposition_accept_rate for k in t_list],
+                [k.reposition_accept_rate for k in c_list],
+                metric_name="reposition_accept_rate",
+            ),
+            paired_difference_ci(
+                [k.wasted_reposition_rate for k in t_list],
+                [k.wasted_reposition_rate for k in c_list],
+                metric_name="wasted_reposition_rate",
+            ),
         ]
         out[label] = [dataclasses.asdict(m) for m in metrics]
+        out[f"{label}_roi"] = compute_cost_per_incremental_completed_ride(t_list, c_list)
     return out
 
 
@@ -341,29 +632,62 @@ def _aggregate_policy_group(kpis: Sequence[DispatchKPIs]) -> dict[str, Any]:
     def _std(vals: list[float]) -> float | None:
         return float(np.std(vals, ddof=1)) if len(vals) > 1 else (0.0 if vals else None)
 
+    disp_times = [k.mean_dispatch_time_s for k in kpis if k.mean_dispatch_time_s is not None]
+    p95_disp = [k.p95_dispatch_time_s for k in kpis if k.p95_dispatch_time_s is not None]
     waits = [k.mean_wait_s for k in kpis if k.mean_wait_s is not None]
     p95s = [k.p95_wait_s for k in kpis if k.p95_wait_s is not None]
+    p99s = [k.p99_wait_s for k in kpis if k.p99_wait_s is not None]
+    pickup_d = [k.mean_pickup_distance_m for k in kpis if k.mean_pickup_distance_m is not None]
+    p95_pickup_d = [k.p95_pickup_distance_m for k in kpis if k.p95_pickup_distance_m is not None]
     unserved = [k.unserved_rate for k in kpis if k.unserved_rate is not None]
-    completed = [float(k.completed_count) for k in kpis]
+    completed = [float(k.completed_calls) for k in kpis]
     abandoned = [float(k.abandoned_count) for k in kpis]
+    repo_empty_d = [k.reposition_empty_distance_m for k in kpis]
     empty_d = [k.empty_distance_m for k in kpis]
-    busy = [k.busy_utilization for k in kpis]
-    cost = [k.total_incentive_cost for k in kpis]
+    deadhead = [k.deadhead_ratio for k in kpis if k.deadhead_ratio is not None]
+    busy = [k.utilization for k in kpis]
+    demand_z = [k.mean_demand_per_zone for k in kpis]
+    supply_z = [k.mean_supply_per_zone for k in kpis]
+    pressure_z = [k.mean_pressure for k in kpis]
+    shortage_std = [k.zone_shortage_std for k in kpis]
+    cost = [k.incentive_cost for k in kpis]
+    reserved = [k.incentive_reserved for k in kpis]
+    refunded = [k.incentive_refunded for k in kpis]
+    repo_acc = [k.reposition_accept_rate for k in kpis if k.reposition_accept_rate is not None]
+    repo_wasted = [k.wasted_reposition_rate for k in kpis if k.wasted_reposition_rate is not None]
     rev = [k.driver_net_revenue_mean for k in kpis]
     rev_std = [k.driver_net_revenue_std for k in kpis]
 
     return {
         "n_seeds": len(kpis),
+        "mean_dispatch_time_s_mean": _mean(disp_times),
+        "p95_dispatch_time_s_mean": _mean(p95_disp),
         "mean_wait_s_mean": _mean(waits),
         "mean_wait_s_std": _std(waits),
         "p95_wait_s_mean": _mean(p95s),
+        "p99_wait_s_mean": _mean(p99s),
+        "mean_pickup_distance_m_mean": _mean(pickup_d),
+        "p95_pickup_distance_m_mean": _mean(p95_pickup_d),
+        "reposition_empty_distance_m_mean": _mean(repo_empty_d),
+        "empty_distance_m_mean": _mean(empty_d),
+        "deadhead_ratio_mean": _mean(deadhead),
         "unserved_rate_mean": _mean(unserved),
         "unserved_rate_std": _std(unserved),
         "completed_count_mean": _mean(completed),
+        "completed_calls_mean": _mean(completed),
         "abandoned_count_mean": _mean(abandoned),
-        "empty_distance_m_mean": _mean(empty_d),
+        "utilization_mean": _mean(busy),
         "busy_utilization_mean": _mean(busy),
+        "mean_demand_per_zone_mean": _mean(demand_z),
+        "mean_supply_per_zone_mean": _mean(supply_z),
+        "mean_pressure_mean": _mean(pressure_z),
+        "zone_shortage_std_mean": _mean(shortage_std),
         "total_incentive_cost_mean": _mean(cost),
+        "incentive_cost_mean": _mean(cost),
+        "incentive_reserved_mean": _mean(reserved),
+        "incentive_refunded_mean": _mean(refunded),
+        "reposition_accept_rate_mean": _mean(repo_acc),
+        "wasted_reposition_rate_mean": _mean(repo_wasted),
         "driver_net_revenue_mean": _mean(rev),
         "driver_net_revenue_std_mean": _mean(rev_std),
     }
@@ -374,8 +698,8 @@ def run_experiment_suite(
     checkpoint_dir: Path | str,
     city_config_path: Path | str = "configs/city.yaml",
     dispatch_config_path: Path | str = "configs/dispatch.yaml",
-    output_dir: Path | str = "outputs/server/experiments",
-    run_id: str = "g4_experiments",
+    output_dir: Path | str = "outputs/nyc_real/experiments",
+    run_id: str = "nyc_experiments",
     device: str = "cpu",
     scenarios: Sequence[ScenarioName] | None = None,
     seeds: Sequence[int] | None = None,
@@ -385,18 +709,31 @@ def run_experiment_suite(
     sensitivity_scenarios: Sequence[ScenarioName] = ("concentrated_demand", "rain"),
     replay_scenarios: Sequence[ScenarioName] = ("normal", "concentrated_demand", "rain"),
     replay_seed: int | None = None,
+    nyc_data_dir: Path | str | None = None,
+    nyc_demand_scale: float = 0.08,
+    default_taxis: int | None = None,
+    fleet_sizes_override: Sequence[int] | None = None,
 ) -> dict[str, Any]:
-    """Execute full G3/G4 experiment suite backed by W1's trained checkpoint."""
+    """Execute closed-loop A/B/C experiments backed by a trained checkpoint."""
     city_cfg: CityConfig = load_city_config(city_config_path)
     city_hash = compute_city_config_hash(city_cfg)
     disp_cfg: DispatchConfig = load_dispatch_config(dispatch_config_path)
 
     raw_provider = CheckpointForecastProvider.from_checkpoint_dir(checkpoint_dir, device=device)
-    provider = RealModelGuardProvider(raw_provider)
+    demand_scale = float(nyc_demand_scale) if nyc_data_dir is not None else 1.0
+    provider = RealModelGuardProvider(raw_provider, demand_scale=demand_scale)
+
+    nyc_ctx: _NYCRealTestContext | None = (
+        _NYCRealTestContext(Path(nyc_data_dir), city_config_path)
+        if nyc_data_dir is not None
+        else None
+    )
+    base_taxis = int(default_taxis if default_taxis is not None else (5 if nyc_ctx else 3))
 
     scen_list: list[ScenarioName] = list(scenarios or disp_cfg.experiment.scenarios)  # type: ignore[arg-type]
     seed_list: list[int] = list(seeds or disp_cfg.experiment.default_seeds)
     rep_seed = replay_seed if replay_seed is not None else seed_list[0]
+    sim_duration = int(duration_s if duration_s is not None else disp_cfg.experiment.duration_s)
 
     out_root = Path(output_dir)
     out_root.mkdir(parents=True, exist_ok=True)
@@ -410,19 +747,33 @@ def run_experiment_suite(
     supply_sens_summary: dict[str, Any] = {}
     exported_replays: dict[str, dict[str, str]] = {}
 
-    # 1. Base 6 scenarios x N seeds x A/B/C (at default medium sensitivity & 3 taxis)
+    def _prepare_spec_calls_hist(
+        s_name: ScenarioName, s_seed: int, n_taxis: int
+    ) -> tuple[ScenarioSpec, list[CallRecord], Callable[[datetime, TrafficWorld], np.ndarray]]:
+        if nyc_ctx is not None:
+            return nyc_ctx.select_window_and_calls(
+                s_name,
+                seed=s_seed,
+                duration_s=sim_duration,
+                demand_scale=demand_scale,
+                num_taxis=n_taxis,
+                state=provider.state,
+            )
+        spec_s = default_scenario_spec(s_name, num_taxis=n_taxis)
+        if duration_s is not None:
+            spec_s = override_scenario_duration(spec_s, duration_s)
+        calls_s = generate_scenario_calls(city_cfg, spec_s, master_seed=s_seed)
+        hb_s = make_closed_loop_history_builder(spec_s, provider.state)
+        return spec_s, calls_s, hb_s
+
+    # 1. Base 6 scenarios x N seeds x A/B/C
     default_sens: SensitivityLevel = disp_cfg.driver_response.sensitivity
     for scen_name in scen_list:
-        spec = default_scenario_spec(scen_name, num_taxis=3)
-        if duration_s is not None:
-            spec = override_scenario_duration(spec, duration_s)
-        hist_builder = make_closed_loop_history_builder(spec, provider.state)
         by_pol: dict[PolicyName, list[DispatchKPIs]] = {p: [] for p in ALL_POLICIES}
-
         for seed in seed_list:
-            calls = generate_scenario_calls(city_cfg, spec, master_seed=seed)
+            spec, calls, hist_builder = _prepare_spec_calls_hist(scen_name, seed, base_taxis)
             for pol in ALL_POLICIES:
-                rid = f"{run_id}_{scen_name}_{default_sens}_t3_{pol[0]}_s{seed}"[:64]
+                rid = f"{run_id}_{scen_name}_{default_sens}_t{base_taxis}_{pol[0]}_s{seed}"[:64]
                 rep_path: Path | None = None
                 if scen_name in replay_scenarios and seed == rep_seed:
                     rep_path = replays_dir / f"{scen_name}_{pol}_s{seed}.jsonl"
@@ -444,7 +795,7 @@ def run_experiment_suite(
                         res,
                         sweep_group="base",
                         sensitivity=default_sens,
-                        num_taxis=3,
+                        num_taxis=base_taxis,
                     )
                 )
                 if res.replay_path is not None and res.replay_sha256 is not None:
@@ -457,7 +808,9 @@ def run_experiment_suite(
         base_summary[scen_name] = {
             pol: _aggregate_policy_group(by_pol[pol]) for pol in ALL_POLICIES
         }
-        paired_comparisons[f"{scen_name}:{default_sens}:t3"] = _compute_paired_comparisons(by_pol)
+        paired_comparisons[f"{scen_name}:{default_sens}:t{base_taxis}"] = (
+            _compute_paired_comparisons(by_pol)
+        )
 
     # 2. Driver-response sensitivity sweep (none / low / medium / high)
     if run_driver_sensitivity:
@@ -467,10 +820,6 @@ def run_experiment_suite(
         for scen_name in sensitivity_scenarios:
             if scen_name not in scen_list:
                 continue
-            spec = default_scenario_spec(scen_name, num_taxis=3)
-            if duration_s is not None:
-                spec = override_scenario_duration(spec, duration_s)
-            hist_builder = make_closed_loop_history_builder(spec, provider.state)
             driver_sens_summary[scen_name] = {}
             for sens in sens_levels:
                 sens_cfg = disp_cfg.model_copy(
@@ -482,9 +831,13 @@ def run_experiment_suite(
                 )
                 by_pol = {p: [] for p in ALL_POLICIES}
                 for seed in seed_list:
-                    calls = generate_scenario_calls(city_cfg, spec, master_seed=seed)
+                    spec, calls, hist_builder = _prepare_spec_calls_hist(
+                        scen_name, seed, base_taxis
+                    )
                     for pol in ALL_POLICIES:
-                        rid = f"{run_id}_drv_{scen_name}_{sens}_t3_{pol[0]}_s{seed}"[:64]
+                        rid = (
+                            f"{run_id}_drv_{scen_name}_{sens}_t{base_taxis}_{pol[0]}_s{seed}"
+                        )[:64]
                         res = run_closed_loop(
                             city_config=city_cfg,
                             scenario=spec,
@@ -503,7 +856,7 @@ def run_experiment_suite(
                                 res,
                                 sweep_group="driver_sensitivity",
                                 sensitivity=sens,
-                                num_taxis=3,
+                                num_taxis=base_taxis,
                             )
                         )
                 driver_sens_summary[scen_name][sens] = {
@@ -511,21 +864,24 @@ def run_experiment_suite(
                     "paired": _compute_paired_comparisons(by_pol),
                 }
 
-    # 3. Supply sensitivity sweep (taxi_fleet_sizes: 2, 3, 5)
+    # 3. Supply sensitivity sweep (e.g., 2/3/5 or 3/5/10 taxis)
     if run_supply_sensitivity:
-        fleet_sizes = list(disp_cfg.experiment.sensitivity_sweeps.taxi_fleet_sizes)
+        default_fleet = (
+            [3, 5, 10]
+            if nyc_ctx
+            else disp_cfg.experiment.sensitivity_sweeps.taxi_fleet_sizes
+        )
+        fleet_sizes = list(
+            fleet_sizes_override if fleet_sizes_override is not None else default_fleet
+        )
         for scen_name in sensitivity_scenarios:
             if scen_name not in scen_list:
                 continue
             supply_sens_summary[scen_name] = {}
             for n_taxis in fleet_sizes:
-                spec = default_scenario_spec(scen_name, num_taxis=n_taxis)
-                if duration_s is not None:
-                    spec = override_scenario_duration(spec, duration_s)
-                hist_builder = make_closed_loop_history_builder(spec, provider.state)
                 by_pol = {p: [] for p in ALL_POLICIES}
                 for seed in seed_list:
-                    calls = generate_scenario_calls(city_cfg, spec, master_seed=seed)
+                    spec, calls, hist_builder = _prepare_spec_calls_hist(scen_name, seed, n_taxis)
                     for pol in ALL_POLICIES:
                         rid = (
                             f"{run_id}_sup_{scen_name}_{default_sens}_t{n_taxis}_{pol[0]}_s{seed}"
@@ -559,7 +915,6 @@ def run_experiment_suite(
     if provider.call_count <= 0:
         raise SchemaValidationError("ForecastProvider was never invoked during experiment suite")
 
-    # Write per-run CSV
     runs_csv = out_root / "per_run_metrics.csv"
     if all_rows:
         with runs_csv.open("w", encoding="utf-8", newline="") as f:
@@ -572,6 +927,12 @@ def run_experiment_suite(
         "checkpoint_dir": str(checkpoint_dir),
         "model_version": provider.model_version,
         "data_version": provider.data_version,
+        "data_source": str(nyc_ctx.meta.get("source", "nyc_tlc_yellow_2025"))
+        if nyc_ctx
+        else "synthetic",
+        "nyc_data_dir": str(nyc_data_dir) if nyc_data_dir is not None else None,
+        "nyc_demand_scale": demand_scale,
+        "base_taxis": base_taxis,
         "city_config_hash": city_hash,
         "feature_schema_hash": FEATURE_SCHEMA_HASH,
         "forecast_provider_calls": provider.call_count,
@@ -626,13 +987,13 @@ def run_experiment_suite(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Run G3/G4 closed-loop A/B/C experiments with W1 trained checkpoint."
+        description="Run closed-loop A/B/C experiments with trained checkpoint."
     )
     parser.add_argument("--checkpoint-dir", required=True)
     parser.add_argument("--city-config", default="configs/city.yaml")
     parser.add_argument("--dispatch-config", default="configs/dispatch.yaml")
-    parser.add_argument("--output-dir", default="outputs/server/experiments")
-    parser.add_argument("--run-id", default="g4_experiments")
+    parser.add_argument("--output-dir", default="outputs/nyc_real/experiments")
+    parser.add_argument("--run-id", default="nyc_experiments")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--scenarios", nargs="+", default=None)
     parser.add_argument("--seeds", nargs="+", type=int, default=None)
@@ -645,6 +1006,10 @@ def main(argv: list[str] | None = None) -> int:
         default=["normal", "concentrated_demand", "rain"],
     )
     parser.add_argument("--replay-seed", type=int, default=None)
+    parser.add_argument("--nyc-data-dir", default=None)
+    parser.add_argument("--nyc-demand-scale", type=float, default=0.08)
+    parser.add_argument("--default-taxis", type=int, default=None)
+    parser.add_argument("--fleet-sizes", nargs="+", type=int, default=None)
     args = parser.parse_args(argv)
 
     summary = run_experiment_suite(
@@ -661,10 +1026,15 @@ def main(argv: list[str] | None = None) -> int:
         run_supply_sensitivity=not args.skip_supply_sensitivity,
         replay_scenarios=args.replay_scenarios,
         replay_seed=args.replay_seed,
+        nyc_data_dir=args.nyc_data_dir,
+        nyc_demand_scale=args.nyc_demand_scale,
+        default_taxis=args.default_taxis,
+        fleet_sizes_override=args.fleet_sizes,
     )
     print(
-        f"G3/G4 experiments succeeded: run_id={summary['run_id']}, "
+        f"Closed-loop experiments succeeded: run_id={summary['run_id']}, "
         f"model={summary['model_version']}, "
+        f"source={summary['data_source']}, "
         f"provider_calls={summary['forecast_provider_calls']}, "
         f"replays={len(summary['exported_replays'])}"
     )
