@@ -1,0 +1,64 @@
+schema_version: "1.0.0"
+
+matching:
+  max_pickup_eta_s: 600.0
+  taxi_speed_mps: 13.89
+  allow_dispatch_while_repositioning: false
+
+supply:
+  horizon_s: 1800.0
+  avg_service_time_s: 900.0
+
+imbalance:
+  smoothing_c: 1.0
+
+reposition:
+  shortage_weight: 1.0
+  travel_cost_per_s: 0.02
+  cooldown_s: 120
+  max_reposition_distance_m: 400.0
+  max_reposition_vehicles_per_round: 2
+  min_pressure_threshold: 0.1
+
+incentives:
+  alpha: 500.0
+  bonus_max: 5000.0
+  round_budget_cap: 10000.0
+  per_vehicle_cap: 5000.0
+  total_budget: 50000.0
+
+driver_response:
+  sensitivity: "medium"
+  base_logit: -0.2
+  incentive_coef: 0.0008
+  travel_time_coef: -0.006
+  driver_pref_std: 0.3
+  sensitivity_scales:
+    none: 0.0
+    low: 0.5
+    medium: 1.0
+    high: 2.0
+
+economics:
+  base_fare: 4800.0
+  fare_per_km: 1000.0
+  cost_per_km: 180.0
+
+experiment:
+  duration_s: 1800
+  decision_interval_s: 30
+  forecast_interval_s: 300
+  max_wait_s: 600
+  pickup_dwell_s: 10
+  dropoff_dwell_s: 8
+  default_seeds: [101, 102, 103, 104, 105, 106, 107, 108, 109, 110]
+  scenarios:
+    - normal
+    - concentrated_demand
+    - rain
+    - announced_event
+    - unannounced_event
+    - obstacle
+  sensitivity_sweeps:
+    driver_sensitivity: ["none", "low", "medium", "high"]
+    taxi_fleet_sizes: [2, 3, 5]
