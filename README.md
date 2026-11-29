@@ -1,6 +1,9 @@
 # Kakao Mobility: 택시 수요 예측 및 동적 배차 디지털 트윈
 
-가상 3×3 블록 도시에서 **합성 호출 데이터 생성 → 시공간 전처리 → PyTorch LSTM/GRU 30분 다중 시점 수요 예측 → 동적 배차·재배치·인센티브 폐루프 시뮬레이션 → Unity HDRP 3D 시각화 및 HUD 재생**까지 전 과정을 재현 가능하게 구현한 프로젝트입니다.
+**실제 NYC TLC Yellow Taxi 2025(Manhattan 3×3 9개 구역, 18주 423만 건) 및 Open-Meteo 실측 기상 데이터 수집 → 시공간 인과 전처리 → PyTorch LSTM/GRU 30분 다중 시점 수요 예측 → 동적 배차·재배치·인센티브 폐루프 시뮬레이션(확장 KPI/ROI) → Unity HDRP 3D 시각화 및 HUD 재생**까지 전 과정을 재현 가능하게 구현한 프로젝트입니다.
+
+> [!NOTE]
+> 구 합성 실험 산출물(`outputs/server/`)은 실제 NYC TLC 2025 기반 산출물(`outputs/nyc_real/`)로 대체되었으며, 빠른 CPU 스모크 재현(`outputs/repro/`) 및 전체 계약·단위·통합 테스트는 그대로 유지됩니다.
 
 ---
 
@@ -17,22 +20,22 @@
 ```text
 Kakao-Mobility/
 ├── common/                    # 동결 공통 계약 (공간/좌표/Geohash, 피처 스키마, 프로토콜, 재생 로그, 난수)
-├── configs/                   # city.yaml, synthetic_data.yaml, features.yaml, prediction.yaml, dispatch.yaml
-├── data/                      # 합성 데이터 생성기(full/smoke/sample/stress), 검증기, 소규모 커밋 샘플(data/samples/)
+├── configs/                   # city.yaml, nyc_real_data.yaml, features_nyc.yaml, synthetic_data.yaml, features.yaml, prediction.yaml, dispatch.yaml
+├── data/                      # NYC TLC 실데이터 빌더(nyc_tlc.py), 합성 데이터 생성기(generate.py), 검증기(validate.py), 샘플(data/samples/)
 ├── module1_simulation/
 │   ├── engine/                # Python 교통 시뮬레이션 엔진 (도로 그래프, 신호, 차량, 승객, 재생 로그)
 │   └── unity/                 # Unity 6000.6.7f1 HDRP 프로젝트 (TaxiCity.unity, C# 재생기/HUD, 에디터 검증기)
 ├── module2_preprocessing/     # 3×3 격자·Geohash 공간 인덱싱, 결측 처리, 인과 피처, 12/3/3주 분할
 ├── module3_prediction/        # 기준 모델 3종, PyTorch LSTM/GRU, 동일 예산 튜닝, 3-seed 학습·평가, CPU 추론
-├── module4_dispatch/          # 기본 배차(A), 예측 기반 재배치(B), 동적 인센티브(C), 기사 반응, KPI/신뢰구간
-├── scripts/                   # 계약 검사(check_contracts.py), 매니페스트 계약, G3/G4 정책 실험 실행기(run_experiments.py)
+├── module4_dispatch/          # 기본 배차(A), 예측 기반 재배치(B), 동적 인센티브(C), 기사 반응, 확장 KPI/ROI·신뢰구간
+├── scripts/                   # 계약 검사(check_contracts.py), 매니페스트 계약, A/B/C 폐루프 실험 실행기(run_experiments.py)
 ├── tests/                     # contracts, data, preprocessing, prediction, simulation, dispatch, integration 테스트
 ├── notebooks/                 # 01_synthetic_eda.ipynb, 02_prediction_comparison.ipynb, 03_dispatch_comparison.ipynb
 ├── docs/                      # DEVELOPMENT_PLAN.md, DATASET.md, PREDICTION.md, SIMULATION.md, DISPATCH.md, ASSET_MANIFEST.md, UNITY_SETUP.md
-├── outputs/                   # 실행 산출물 및 서버 결과(Git 제외)
+├── outputs/                   # 실행 산출물 및 실데이터 결과(outputs/nyc_real/, Git 제외)
 ├── pyproject.toml             # 프로젝트 의존성 및 ruff/mypy/pytest 설정
 ├── README.md                  # 실행 및 재현 가이드 (본 문서)
-└── REPORT.md                  # 최종 실험 결과 및 분석 보고서
+└── REPORT.md                  # 최종 실험 결과 및 분석 보고서 (NYC TLC 2025)
 ```
 
 ---
@@ -67,7 +70,7 @@ uv pip install --python .venv/bin/python \
 
 ## 4. 빠른 소규모 재현 실행 (V15, CPU ~30초)
 
-새 환경에서 **데이터 생성 → 검증 → 전처리 → GRU 소규모 학습 → CPU 추론 → 실제 체크포인트 기반 A/B/C 폐루프 시뮬레이션 및 Replay JSONL 내보내기** 전 파이프라인을 한 번에 재현할 수 있습니다:
+네트워크 다운로드 없이 **스모크 합성 데이터 생성 → 검증 → 전처리 → GRU 소규모 학습 → CPU 추론 → 실제 체크포인트 기반 A/B/C 폐루프 시뮬레이션 및 Replay JSONL 내보내기** 전 파이프라인을 한 번에 재현할 수 있습니다:
 
 ```bash
 export PYTHONPATH=.
@@ -101,32 +104,52 @@ export PYTHONPATH=.
 
 ---
 
-## 5. 전체 18주 학습 · 100만 호출 스트레스 · G3/G4 반복 실험 (GPU 서버)
+## 5. 실제 NYC TLC 2025 전체 파이프라인 실행 (GPU 서버)
+
+`data/nyc_tlc.py`, `configs/nyc_real_data.yaml`, `configs/features_nyc.yaml`을 사용하여 실제 2025년 1–5월 뉴욕 황색 택시(`2025-01-06` ~ `2025-05-12`, 18주 `4,237,619`건)와 Open-Meteo NYC Central Park 시간별 기상 데이터를 수집하고, 학습 및 확장 KPI 폐루프 실험을 실행합니다.
 
 ```bash
 export PYTHONPATH=.
 
-# G2-1: 18주(36,288 bins, 326,592 rows) 합성 데이터 생성 및 결정성 검증
-.venv/bin/python -m data.generate --mode full --output-dir outputs/server/full_data --run-id server_full_data
-.venv/bin/python -m data.validate --data-dir outputs/server/full_data --expected-bins 36288 --check-determinism-config configs/synthetic_data.yaml
+# 1) NYC TLC 2025-01..2025-05 + Open-Meteo 실측 기상 다운로드 및 18주(36,288 bins) 빌드
+#    (원본 파일은 outputs/nyc_raw/에 캐시; 캐시 재사용 시 --skip-download 추가 가능)
+.venv/bin/python -m data.nyc_tlc \
+  --config configs/nyc_real_data.yaml --output-dir outputs/nyc_real/full_data \
+  --mode full --run-id nyc_real_full_01
 
-# G2-2: 1,000,000 호출 대규모 처리 스트레스 벤치마크
-.venv/bin/python -m data.generate --mode stress --output-dir outputs/server/stress_1m --run-id server_stress_1m
+# 2) 실데이터 무결성 및 계약 검증 (is_synthetic=False, America/New_York, 36,288 bins)
+.venv/bin/python -m data.validate \
+  --data-dir outputs/nyc_real/full_data --expected-bins 36288 --sample-record-limit 5000
 
-# G2-3: 전체 전처리 (12/3/3주 분할, 경계 앵커 제외, 학습 전용 스케일러)
-.venv/bin/python -m module2_preprocessing.pipeline --data-dir outputs/server/full_data --output-dir outputs/server/full_prep --run-id server_full_prep
+# 3) 18주 인과 전처리 (configs/features_nyc.yaml, 12/3/3주 분할, 학습 전용 스케일러)
+.venv/bin/python -m module2_preprocessing.pipeline \
+  --data-dir outputs/nyc_real/full_data --output-dir outputs/nyc_real/full_prep \
+  --features-config configs/features_nyc.yaml --run-id nyc_prep_full_01
 
-# G2-4: 동일 예산 LSTM vs GRU 검증 튜닝 (CUDA)
-.venv/bin/python -m module3_prediction.tune --preprocessed-dir outputs/server/full_prep --output-dir outputs/server/full_tune --config configs/prediction.yaml --device cuda --run-id server_full_tune
+# 4) 동일 예산 LSTM vs GRU 검증 튜닝 (CUDA)
+.venv/bin/python -m module3_prediction.tune \
+  --preprocessed-dir outputs/nyc_real/full_prep --output-dir outputs/nyc_real/full_tune \
+  --config configs/prediction.yaml --device cuda --run-id nyc_tune_full_01
 
-# G2-5: 다중 시드(42, 123, 456) LSTM/GRU 학습 및 평가 (CUDA)
-.venv/bin/python -m module3_prediction.train --preprocessed-dir outputs/server/full_prep --output-dir outputs/server/full_train --config configs/prediction.yaml --model-type both --seeds 42 123 456 --device cuda --run-id server_full_train
+# 5) 다중 시드(42, 123, 456) LSTM/GRU 학습 및 평가 (CUDA)
+.venv/bin/python -m module3_prediction.train \
+  --preprocessed-dir outputs/nyc_real/full_prep --output-dir outputs/nyc_real/full_train \
+  --config configs/prediction.yaml --model-type both --seeds 42 123 456 \
+  --device cuda --run-id nyc_train_full_01
 
-# G2-6: 선정 모델 CPU 로드 및 추론 검증
-.venv/bin/python -m module3_prediction.predict --checkpoint-dir outputs/server/full_train/checkpoints/gru_seed123 --preprocessed-dir outputs/server/full_prep --output-dir outputs/server/cpu_predict --device cpu
+# 6) 선정 모델(gru_seed456) CPU 로드 및 추론 검증
+.venv/bin/python -m module3_prediction.predict \
+  --checkpoint-dir outputs/nyc_real/full_train/checkpoints/gru_seed456 \
+  --preprocessed-dir outputs/nyc_real/full_prep \
+  --output-dir outputs/nyc_real/cpu_predict --device cpu
 
-# G3/G4: 6개 기본 시나리오 × 10 seeds × A/B/C + 기사 반응·공급 민감도 스윕 (총 600 runs)
-.venv/bin/python -m scripts.run_experiments --checkpoint-dir outputs/server/full_train/checkpoints/gru_seed123 --output-dir outputs/server/experiments --run-id g4_exp --device cpu
+# 7) 실수요 기반 6개 시나리오 × 10 seeds × A/B/C + 민감도 스윕 확장 KPI 실험 (총 600 runs)
+.venv/bin/python -m scripts.run_experiments \
+  --checkpoint-dir outputs/nyc_real/full_train/checkpoints/gru_seed456 \
+  --nyc-data-dir outputs/nyc_real/full_data \
+  --output-dir outputs/nyc_real/experiments \
+  --run-id nyc_experiments_01 --device cpu \
+  --default-taxis 5 --fleet-sizes 3 5 10
 ```
 
 ---
@@ -134,10 +157,10 @@ export PYTHONPATH=.
 ## 6. 정적 검사 및 자동 테스트
 
 ```bash
-.venv/bin/python scripts/check_contracts.py
+.venv/bin/python -m scripts.check_contracts
 .venv/bin/python -m ruff check .
 .venv/bin/python -m mypy common data module1_simulation module2_preprocessing module3_prediction module4_dispatch scripts tests
-PYTHONPATH=. .venv/bin/python -m pytest tests/contracts tests/data tests/preprocessing tests/prediction tests/simulation tests/dispatch tests/integration
+PYTHONPATH=. .venv/bin/python -m pytest -q
 ```
 
 ---
@@ -160,13 +183,15 @@ PROJ="$(pwd)/module1_simulation/unity"
   -executeMethod KakaoMobility.Editor.SceneValidator.ValidateAll \
   -logFile /tmp/unity_validate.log
 
-# 3) 실제 Mac Metal GPU HDRP 화면 캡처 (-nographics 미사용)
+# 3) 실제 Mac Metal GPU HDRP 화면 캡처 (-nographics 미사용, -replayLog로 NYC 실수요 로그 지정 가능)
 "$UNITY_BIN" -batchmode -quit -projectPath "$PROJ" \
   -executeMethod KakaoMobility.Editor.SceneValidator.CaptureVerificationScreenshots \
+  -replayLog "$(pwd)/outputs/nyc_real/experiments/replays/concentrated_demand_C_dynamic_incentive_s101.jsonl" \
+  -screenshotOutDir "$(pwd)/outputs/w3/nyc_replay_verify" \
   -logFile /tmp/unity_screenshots.log
 ```
 
-- 실제 엔진 로그 재생 시 Unity Editor에서 `Assets/Scenes/TaxiCity.unity`의 `SimulationManager` → `ReplayController.replayFilePath`에 `outputs/server/experiments/replays/concentrated_demand_C_dynamic_incentive_s101.jsonl` 경로를 지정하거나 CLI 인자 `-replayLog <path>`를 전달합니다.
+- Unity Editor에서 직접 재생할 때는 `Assets/Scenes/TaxiCity.unity`의 `SimulationManager` → `ReplayController.replayFilePath`에 `outputs/nyc_real/experiments/replays/concentrated_demand_C_dynamic_incentive_s101.jsonl` 경로를 지정하거나 CLI 인자 `-replayLog <path>`를 전달합니다.
 
 ---
 
@@ -174,3 +199,4 @@ PROJ="$(pwd)/module1_simulation/unity"
 
 - **제공 원본 에셋 (`Modeling/`)**: 지도(`street_main`), 환경(`MapSetting_2`), 택시(`car_taxi`), 일반 차량 2종(`obs_car_1` Porter, `obs_car_2` Sportage), 장애물(`obs_kickboard`), 애니메이션(`carwheel_move`, `kickboard_fall`). 대형 `.unitypackage`는 Git에서 제외하며 로컬 `Modeling/`에서 복원합니다.
 - **추가 일반 차량 2종**: [Kenney Car Kit 3.1](https://kenney.nl/assets/car-kit) (`sedan.fbx`, `van.fbx`), **CC0 1.0 Universal (Public Domain)** 라이선스 (`module1_simulation/unity/Assets/ThirdParty/KenneyCarKit/License.txt`).
+- **실측 데이터 출처**: [NYC Taxi and Limousine Commission (TLC) Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page) (Yellow Taxi 2025-01..2025-05) 및 [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api).
