@@ -1,0 +1,20 @@
+# Unity local workspace files
+.vscode/
+*.slnx
+*.csproj
+*.sln
+*.user
+*.userprefs
+
+# Provided Modeling/*.unitypackage extracted assets (restored via docs/ASSET_MANIFEST.md)
+# Large binaries (~1.2 GB) are excluded from Git; restore from Modeling/ before opening scene.
+Assets/00_Model/
+Assets/00_Model.meta
+Assets/Map/
+Assets/Map.meta
+Assets/animation/
+Assets/animation.meta
+Assets/effect/
+Assets/effect.meta
+Assets/object/
+Assets/object.meta
