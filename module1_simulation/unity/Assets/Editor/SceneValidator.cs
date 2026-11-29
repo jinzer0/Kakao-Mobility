@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using KakaoMobility.City;
 using KakaoMobility.Replay;
@@ -14,7 +15,18 @@ namespace KakaoMobility.Editor
     public static class SceneValidator
     {
         private const string ScenePath = TaxiCitySceneBuilder.ScenePath;
-        private const string FixtureRelPath = "../../tests/contracts/fixtures/replay_sample.jsonl";
+        private const string FixtureRelPath = "tests/contracts/fixtures/replay_sample.jsonl";
+        private const string DefaultScreenshotRelDir = "outputs/w3/hdrp_verify_001";
+
+        private sealed class CapturedShotMeta
+        {
+            public string filename;
+            public string sha256;
+            public int frameIndex;
+            public int tick;
+            public string timestamp;
+            public string description;
+        }
 
         [MenuItem("KakaoMobility/3. Run Automated Scene & Replay Validation")]
         public static void ValidateAll()
@@ -28,7 +40,7 @@ namespace KakaoMobility.Editor
             ValidateSceneReferencesAndPhysics(scene, errors);
             ValidateReplayLoaderContracts(errors);
 
-            string reportDir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../../outputs/w3/validation"));
+            string reportDir = Path.Combine(GetRepoRoot(), "outputs/w3/validation");
             Directory.CreateDirectory(reportDir);
             string reportPath = Path.Combine(reportDir, "scene_validation_report.json");
 
@@ -56,12 +68,20 @@ namespace KakaoMobility.Editor
             if (ctrl == null || hud == null || cam == null)
                 throw new InvalidOperationException("Missing ReplayController, SimulationHUD, or Main Camera.");
 
-            string outDir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../../outputs/w3/hdrp_verify_001"));
+            string repoRoot = GetRepoRoot();
+            string cliReplay = TryGetCliArg("-replayLog");
+            string replayPath = ResolveRepoRelativePath(string.IsNullOrWhiteSpace(cliReplay) ? FixtureRelPath : cliReplay, repoRoot);
+
+            string cliOutDir = TryGetCliArg("-screenshotOutDir");
+            string outDir = ResolveRepoRelativePath(string.IsNullOrWhiteSpace(cliOutDir) ? DefaultScreenshotRelDir : cliOutDir, repoRoot);
             Directory.CreateDirectory(outDir);
 
-            string fixturePath = ReplayController.ResolvePath(FixtureRelPath);
-            if (!ctrl.LoadReplayFile(fixturePath))
-                throw new InvalidOperationException($"Failed to load fixture: {ctrl.LastError}");
+            if (!ctrl.LoadReplayFile(replayPath))
+                throw new InvalidOperationException($"Failed to load replay log '{replayPath}': {ctrl.LastError}");
+
+            ReplayLogData loaded = ctrl.LoadedLog;
+            string replaySha256 = ComputeFileSha256(replayPath);
+            int activeFrameIdx = SelectActiveFrameIndex(loaded.Frames);
 
             // Warmup HDRP shaders/volumes/decals with 3 render passes before capturing Shot 1
             ctrl.ApplyFrameImmediate(0);
@@ -74,26 +94,103 @@ namespace KakaoMobility.Editor
             warmupRt.Release();
             UnityEngine.Object.DestroyImmediate(warmupRt);
 
-            // Shot 1: Overview frame 0 (tick=0)
-            RenderCameraToPng(cam, Path.Combine(outDir, "01_city_overview_frame0.png"), 1920, 1080);
+            var capturedShots = new List<CapturedShotMeta>();
 
-            // Shot 2: Overview frame 1 (tick=10, onboard + incentive)
-            ctrl.ApplyFrameImmediate(1);
-            RenderCameraToPng(cam, Path.Combine(outDir, "02_city_pickup_frame1.png"), 1920, 1080);
+            // Shot 1: Overview frame 0
+            ctrl.ApplyFrameImmediate(0);
+            capturedShots.Add(CaptureShot(cam, outDir, "01_city_overview_frame0.png",
+                0, loaded.Frames[0], "3x3 HDRP city overview and HUD at initial frame"));
 
-            // Shot 3: Street-level close-up along open Z=0 avenue showing Taxi, 4 General types, Passenger & Pangyo skyline
+            // Shot 2: Overview active/pickup/incentive frame
+            ctrl.ApplyFrameImmediate(activeFrameIdx);
+            capturedShots.Add(CaptureShot(cam, outDir, "02_city_active_frame.png",
+                activeFrameIdx, loaded.Frames[activeFrameIdx], "Active dispatch/pickup/incentive frame overview and HUD"));
+
+            // Shot 3: Street-level close-up along open Z=0 avenue showing V01 vehicles, passenger & skyline
             ctrl.ApplyFrameImmediate(0);
             cam.transform.position = new Vector3(256f, 10f, -24f);
             cam.transform.LookAt(new Vector3(246f, 1.5f, 2f));
-            RenderCameraToPng(cam, Path.Combine(outDir, "03_street_closeup_v01.png"), 1920, 1080);
+            capturedShots.Add(CaptureShot(cam, outDir, "03_street_closeup_v01.png",
+                0, loaded.Frames[0], "Street-level closeup of V01 vehicles, passenger capsule, and Pangyo skyline"));
 
             // Shot 4: Error banner verification (missing log never shows success)
             ctrl.LoadReplayFile("/nonexistent/missing_replay.jsonl");
             cam.transform.position = new Vector3(330f, 250f, -85f);
             cam.transform.LookAt(new Vector3(145f, 0f, 150f));
-            RenderCameraToPng(cam, Path.Combine(outDir, "04_error_banner_missing_log.png"), 1920, 1080);
+            string errPngPath = Path.Combine(outDir, "04_error_banner_missing_log.png");
+            RenderCameraToPng(cam, errPngPath, 1920, 1080);
+            capturedShots.Add(new CapturedShotMeta
+            {
+                filename = "04_error_banner_missing_log.png",
+                sha256 = ComputeFileSha256(errPngPath),
+                frameIndex = -1,
+                tick = -1,
+                timestamp = "",
+                description = "Explicit REPLAY ERROR banner when replay log is missing"
+            });
 
-            Debug.Log($"[SceneValidator] Captured 4 HDRP screenshots in {outDir}");
+            string manifestPath = Path.Combine(outDir, "capture_manifest.json");
+            File.WriteAllText(manifestPath, BuildCaptureManifestJson(replayPath, replaySha256, loaded, capturedShots), Encoding.UTF8);
+            Debug.Log($"[SceneValidator] Captured {capturedShots.Count} HDRP screenshots + manifest in {outDir}");
+        }
+
+        private static CapturedShotMeta CaptureShot(
+            Camera cam,
+            string outDir,
+            string filename,
+            int frameIndex,
+            ReplayFrame frame,
+            string description)
+        {
+            string fullPath = Path.Combine(outDir, filename);
+            RenderCameraToPng(cam, fullPath, 1920, 1080);
+            return new CapturedShotMeta
+            {
+                filename = filename,
+                sha256 = ComputeFileSha256(fullPath),
+                frameIndex = frameIndex,
+                tick = frame.tick,
+                timestamp = frame.timestamp,
+                description = description
+            };
+        }
+
+        private static int SelectActiveFrameIndex(List<ReplayFrame> frames)
+        {
+            if (frames == null || frames.Count <= 1) return 0;
+
+            int bestIdx = Math.Min(1, frames.Count - 1);
+            int bestScore = -1;
+
+            for (int i = 0; i < frames.Count; i++)
+            {
+                ReplayFrame f = frames[i];
+                int score = 0;
+                if (f.incentiveEvents.Count > 0) score += 100 + f.incentiveEvents.Count * 10;
+
+                foreach (PassengerReplayState p in f.passengers)
+                {
+                    if (p.status == "onboard") score += 25;
+                    else if (p.status == "assigned" || p.status == "waiting") score += 10;
+                }
+                foreach (VehicleReplayState v in f.vehicles)
+                {
+                    if (v.role == "taxi" && (v.status == "occupied" || v.status == "to_pickup" || v.status == "repositioning"))
+                        score += 15;
+                }
+                if (f.totalWaitingCalls > 0) score += 5;
+
+                // Prefer non-zero tick when scores tie
+                if (i > 0) score += 1;
+
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestIdx = i;
+                }
+            }
+
+            return bestIdx;
         }
 
         private static void RenderCameraToPng(Camera cam, string filePath, int width, int height)
@@ -202,7 +299,6 @@ namespace KakaoMobility.Editor
         private static void ValidateSceneReferencesAndPhysics(Scene scene, List<string> errors)
         {
             int missingScripts = 0;
-            int errorShaders = 0;
             int nonKinematicBodies = 0;
 
             foreach (GameObject root in scene.GetRootGameObjects())
@@ -222,7 +318,6 @@ namespace KakaoMobility.Editor
                         }
                         if (m.shader == null || m.shader.name == "Hidden/InternalErrorShader")
                         {
-                            errorShaders++;
                             errors.Add($"Broken/Error shader on material '{m.name}' in '{r.gameObject.name}'.");
                         }
                     }
@@ -239,7 +334,7 @@ namespace KakaoMobility.Editor
 
         private static void ValidateReplayLoaderContracts(List<string> errors)
         {
-            string fixturePath = ReplayController.ResolvePath(FixtureRelPath);
+            string fixturePath = ResolveRepoRelativePath(FixtureRelPath, GetRepoRoot());
             ReplayLogData data = ReplayLoader.LoadFromFile(fixturePath);
             if (data.Header.runId != "fixture_replay_001" || data.Frames.Count != 3 || !data.Header.isTestFixture)
                 errors.Add("Fixture replay_sample.jsonl parsed with unexpected header/frame values.");
@@ -285,6 +380,70 @@ namespace KakaoMobility.Editor
             }
         }
 
+        private static string GetRepoRoot() =>
+            Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", ".."));
+
+        private static string ResolveRepoRelativePath(string path, string repoRoot) =>
+            Path.IsPathRooted(path) ? path : Path.GetFullPath(Path.Combine(repoRoot, path));
+
+        private static string TryGetCliArg(string flag)
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals(args[i], flag, StringComparison.Ordinal))
+                    return args[i + 1];
+            }
+            return null;
+        }
+
+        private static string ComputeFileSha256(string path)
+        {
+            using var sha = SHA256.Create();
+            using FileStream fs = File.OpenRead(path);
+            byte[] hash = sha.ComputeHash(fs);
+            var sb = new StringBuilder(hash.Length * 2);
+            foreach (byte b in hash) sb.Append(b.ToString("x2"));
+            return sb.ToString();
+        }
+
+        private static string EscapeJson(string s) =>
+            (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ");
+
+        private static string BuildCaptureManifestJson(
+            string replayPath,
+            string replaySha256,
+            ReplayLogData data,
+            List<CapturedShotMeta> shots)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("{");
+            sb.AppendLine($"  \"replay_log_path\": \"{EscapeJson(replayPath)}\",");
+            sb.AppendLine($"  \"replay_log_sha256\": \"{replaySha256}\",");
+            sb.AppendLine($"  \"run_id\": \"{EscapeJson(data.Header.runId)}\",");
+            sb.AppendLine($"  \"policy_name\": \"{EscapeJson(data.Header.policyName)}\",");
+            sb.AppendLine($"  \"is_test_fixture\": {(data.Header.isTestFixture ? "true" : "false")},");
+            sb.AppendLine($"  \"city_config_hash\": \"{EscapeJson(data.Header.cityConfigHash)}\",");
+            sb.AppendLine($"  \"total_frames\": {data.Frames.Count},");
+            sb.AppendLine("  \"captured_frames\": [");
+            for (int i = 0; i < shots.Count; i++)
+            {
+                CapturedShotMeta s = shots[i];
+                string comma = i < shots.Count - 1 ? "," : "";
+                sb.AppendLine("    {");
+                sb.AppendLine($"      \"filename\": \"{EscapeJson(s.filename)}\",");
+                sb.AppendLine($"      \"sha256\": \"{s.sha256}\",");
+                sb.AppendLine($"      \"frame_index\": {s.frameIndex},");
+                sb.AppendLine($"      \"tick\": {s.tick},");
+                sb.AppendLine($"      \"timestamp\": \"{EscapeJson(s.timestamp)}\",");
+                sb.AppendLine($"      \"description\": \"{EscapeJson(s.description)}\"");
+                sb.AppendLine($"    }}{comma}");
+            }
+            sb.AppendLine("  ]");
+            sb.AppendLine("}");
+            return sb.ToString();
+        }
+
         private static string BuildReportJson(Dictionary<string, int> counts, List<string> errors)
         {
             var sb = new StringBuilder();
@@ -303,8 +462,7 @@ namespace KakaoMobility.Editor
             sb.Append("  \"errors\": [");
             for (int i = 0; i < errors.Count; i++)
             {
-                string esc = errors[i].Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ");
-                sb.Append($"\"{esc}\"");
+                sb.Append($"\"{EscapeJson(errors[i])}\"");
                 if (i < errors.Count - 1) sb.Append(", ");
             }
             sb.AppendLine("]");
