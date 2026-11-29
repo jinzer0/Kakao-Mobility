@@ -422,7 +422,7 @@ def run_experiment_suite(
         for seed in seed_list:
             calls = generate_scenario_calls(city_cfg, spec, master_seed=seed)
             for pol in ALL_POLICIES:
-                rid = f"{run_id}_{scen_name}_{default_sens}_t3_{pol}_s{seed}"
+                rid = f"{run_id}_{scen_name}_{default_sens}_t3_{pol[0]}_s{seed}"[:64]
                 rep_path: Path | None = None
                 if scen_name in replay_scenarios and seed == rep_seed:
                     rep_path = replays_dir / f"{scen_name}_{pol}_s{seed}.jsonl"
@@ -484,7 +484,7 @@ def run_experiment_suite(
                 for seed in seed_list:
                     calls = generate_scenario_calls(city_cfg, spec, master_seed=seed)
                     for pol in ALL_POLICIES:
-                        rid = f"{run_id}_sens_{scen_name}_{sens}_t3_{pol}_s{seed}"
+                        rid = f"{run_id}_drv_{scen_name}_{sens}_t3_{pol[0]}_s{seed}"[:64]
                         res = run_closed_loop(
                             city_config=city_cfg,
                             scenario=spec,
@@ -527,7 +527,9 @@ def run_experiment_suite(
                 for seed in seed_list:
                     calls = generate_scenario_calls(city_cfg, spec, master_seed=seed)
                     for pol in ALL_POLICIES:
-                        rid = f"{run_id}_supply_{scen_name}_{default_sens}_t{n_taxis}_{pol}_s{seed}"
+                        rid = (
+                            f"{run_id}_sup_{scen_name}_{default_sens}_t{n_taxis}_{pol[0]}_s{seed}"
+                        )[:64]
                         res = run_closed_loop(
                             city_config=city_cfg,
                             scenario=spec,
