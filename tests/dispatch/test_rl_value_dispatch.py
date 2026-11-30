@@ -32,6 +32,7 @@ from module4_dispatch.policies import DispatchConfig, build_policy, load_dispatc
 from module4_dispatch.rl_value import (
     RL_NUM_ZONE_FEATURES,
     RL_ZONE_FEATURE_NAMES,
+    RLValueConfig,
     RLValueDispatchPolicy,
     ZoneValueNetwork,
     allocate_selective_incentives,
@@ -51,7 +52,7 @@ from module4_dispatch.runner import (
 )
 from module4_dispatch.supply import estimate_supply_and_demand
 from scripts.run_experiments import run_experiment_suite
-from scripts.train_rl_value import train_rl_value_network
+from scripts.train_rl_value import _build_balanced_rollout_schedule, train_rl_value_network
 
 FIXTURES = Path("tests/contracts/fixtures")
 
@@ -479,3 +480,221 @@ def test_smoke_smdp_td_training_and_parallel_experiment_suite(tmp_path: Path) ->
     assert "D_minus_C" in paired
     assert "D_minus_C_roi" in paired
     assert (exp_out / "_SUCCEEDED").exists()
+
+
+def test_aging_bonus_prioritizes_older_call_and_prevents_starvation() -> None:
+    city = load_city_config("configs/city.yaml")
+    city_hash = compute_city_config_hash(city)
+    road_graph = RoadGraph(city)
+
+    taxi = _make_taxi_snapshot("taxi_01", "(0,0)", road_graph)
+    # Identical origin (0,0), so identical pickup ETA; fresh call goes to higher-V zone
+    c_fresh = _make_call(
+        "c_fresh",
+        "(0,0)",
+        "(1,1)",
+        road_graph,
+        requested_at="2026-05-01T18:05:00+09:00",
+    )
+    c_aged = _make_call(
+        "c_aged",
+        "(0,0)",
+        "(0,0)",
+        road_graph,
+        requested_at="2026-05-01T18:00:00+09:00",  # 300s elapsed
+    )
+    snap = FleetSnapshot(
+        run_id="aging_test",
+        tick=300,
+        timestamp="2026-05-01T18:05:00+09:00",
+        city_config_hash=city_hash,
+        vehicles=[taxi],
+        waiting_call_ids=["c_fresh", "c_aged"],
+        remaining_budget=50000.0,
+    )
+    zone_values = {zid: 0.0 for zid in ZONE_IDS}
+    zone_values["(1,1)"] = 1.0
+
+    res = solve_value_bipartite_dispatch(
+        snap,
+        [c_fresh, c_aged],
+        road_graph,
+        zone_values,
+        aging_linear_weight=0.004,
+        aging_quadratic_weight=0.8,
+        aging_max_wait_s=300.0,
+        value_diff_clip=1.0,
+    )
+    assert len(res.assignments) == 1
+    assert res.assignments[0].call_id == "c_aged"
+
+    # Even with max opposing value_diff (+1.0 vs -1.0 = 2.0), 450s wait (+3.6) prevents starvation
+    c_starving = _make_call(
+        "c_starving",
+        "(0,0)",
+        "(2,2)",
+        road_graph,
+        requested_at="2026-05-01T18:00:00+09:00",
+    )
+    c_fresh_hi = _make_call(
+        "c_fresh_hi",
+        "(0,0)",
+        "(1,1)",
+        road_graph,
+        requested_at="2026-05-01T18:07:30+09:00",
+    )
+    snap_late = snap.model_copy(
+        update={
+            "timestamp": "2026-05-01T18:07:30+09:00",
+            "waiting_call_ids": ["c_fresh_hi", "c_starving"],
+        }
+    )
+    zone_values_extreme = {zid: 0.0 for zid in ZONE_IDS}
+    zone_values_extreme["(1,1)"] = 10.0
+    zone_values_extreme["(2,2)"] = -10.0
+    res_late = solve_value_bipartite_dispatch(
+        snap_late,
+        [c_fresh_hi, c_starving],
+        road_graph,
+        zone_values_extreme,
+    )
+    assert len(res_late.assignments) == 1
+    assert res_late.assignments[0].call_id == "c_starving"
+
+
+def test_value_diff_clipping_prevents_long_pickup_trap() -> None:
+    city = load_city_config("configs/city.yaml")
+    city_hash = compute_city_config_hash(city)
+    road_graph = RoadGraph(city)
+
+    # Trap 1: 1 taxi at (0,0), nearby call vs far call going to extreme V zone
+    taxi = _make_taxi_snapshot("taxi_01", "(0,0)", road_graph)
+    c_near = _make_call(
+        "c_near",
+        "(0,0)",
+        "(0,1)",
+        road_graph,
+        requested_at="2026-05-01T18:00:00+09:00",
+    )
+    c_far = _make_call(
+        "c_far",
+        "(2,2)",
+        "(2,1)",
+        road_graph,
+        requested_at="2026-05-01T18:00:00+09:00",
+    )
+    snap = FleetSnapshot(
+        run_id="clip_test",
+        tick=10,
+        timestamp="2026-05-01T18:00:10+09:00",
+        city_config_hash=city_hash,
+        vehicles=[taxi],
+        waiting_call_ids=["c_near", "c_far"],
+        remaining_budget=50000.0,
+    )
+    extreme_values = {zid: 0.0 for zid in ZONE_IDS}
+    extreme_values["(0,1)"] = -50.0
+    extreme_values["(2,1)"] = 50.0
+
+    res = solve_value_bipartite_dispatch(
+        snap,
+        [c_near, c_far],
+        road_graph,
+        extreme_values,
+        eta_weight=0.08,
+        value_diff_clip=1.0,
+    )
+    assert len(res.assignments) == 1
+    assert res.assignments[0].call_id == "c_near"
+
+    # Trap 2 (low-demand rain trap): 1 call at (0,0), near taxi in high-V vs far taxi in low-V
+    t_near = _make_taxi_snapshot("taxi_near", "(0,0)", road_graph)
+    t_far = _make_taxi_snapshot("taxi_far", "(2,2)", road_graph)
+    snap_two = snap.model_copy(
+        update={
+            "vehicles": [t_near, t_far],
+            "waiting_call_ids": ["c_near"],
+        }
+    )
+    extreme_origin_values = {zid: 0.0 for zid in ZONE_IDS}
+    extreme_origin_values["(0,0)"] = 50.0
+    extreme_origin_values["(2,2)"] = -50.0
+    res_two = solve_value_bipartite_dispatch(
+        snap_two,
+        [c_near],
+        road_graph,
+        extreme_origin_values,
+        eta_weight=0.08,
+        value_diff_clip=1.0,
+    )
+    assert len(res_two.assignments) == 1
+    assert res_two.assignments[0].vehicle_id == "taxi_near"
+
+
+def test_rl_value_config_aging_fields_checkpoint_roundtrip(tmp_path: Path) -> None:
+    city = load_city_config("configs/city.yaml")
+    city_hash = compute_city_config_hash(city)
+    net = ZoneValueNetwork()
+
+    custom_cfg = RLValueConfig(
+        eta_weight=0.05,
+        aging_linear_weight=0.006,
+        aging_quadratic_weight=1.2,
+        aging_max_wait_s=240.0,
+        value_diff_clip=0.8,
+        low_demand_zone_threshold=5.0,
+        low_demand_gate_boost=0.25,
+    )
+    ckpt_dir = tmp_path / "rl_v2_ckpt"
+    save_value_checkpoint(
+        ckpt_dir,
+        net,
+        city_config_hash=city_hash,
+        train_seeds=[1, 2, 3],
+        hyperparams={"iterations": 10},
+        training_loss_history=[],
+        rl_config=custom_cfg,
+    )
+    _, meta = load_value_checkpoint(ckpt_dir, expected_city_config_hash=city_hash)
+    assert "rl_value_config" in meta
+    restored = RLValueConfig.model_validate(meta["rl_value_config"])
+    assert restored == custom_cfg
+
+    policy = RLValueDispatchPolicy(city, rl_checkpoint_dir=ckpt_dir)
+    assert policy.config.rl_value == custom_cfg
+
+
+def test_train_seed_range_disjointness_and_balanced_schedule(tmp_path: Path) -> None:
+    with pytest.raises(SchemaValidationError, match="overlap"):
+        train_rl_value_network(
+            checkpoint_dir=tmp_path / "unused",
+            output_dir=tmp_path / "out",
+            train_seed_start=95,
+            train_seed_end=102,
+        )
+    with pytest.raises(SchemaValidationError, match="train_seed_start"):
+        train_rl_value_network(
+            checkpoint_dir=tmp_path / "unused",
+            output_dir=tmp_path / "out",
+            train_seed_start=10,
+            train_seed_end=5,
+        )
+
+    scens = (
+        "normal",
+        "concentrated_demand",
+        "rain",
+        "announced_event",
+        "unannounced_event",
+        "obstacle",
+    )
+    schedule = _build_balanced_rollout_schedule(
+        scen_list=scens,  # type: ignore[arg-type]
+        train_seed_list=list(range(1, 97)),
+        fleet_list=[3, 5, 10],
+        np_rng=np.random.default_rng(2026),
+    )
+    assert len(schedule) == 96 * 6 * 3
+    first_iter = schedule[:96]
+    counts = {s: sum(1 for item in first_iter if item[0] == s) for s in scens}
+    assert all(c == 16 for c in counts.values())

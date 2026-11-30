@@ -78,12 +78,18 @@ class RLValueConfig(BaseModel):
 
     gamma: float = Field(gt=0.0, le=1.0, default=0.92)
     base_reward: float = Field(default=5.0)
-    eta_weight: float = Field(ge=0.0, default=0.01)
-    wait_urgency_weight: float = Field(ge=0.0, default=0.002)
+    eta_weight: float = Field(ge=0.0, default=0.08)
+    wait_urgency_weight: float = Field(ge=0.0, default=0.0)
+    aging_linear_weight: float = Field(ge=0.0, default=0.004)
+    aging_quadratic_weight: float = Field(ge=0.0, default=0.8)
+    aging_max_wait_s: float = Field(gt=0.0, default=300.0)
+    value_diff_clip: float = Field(gt=0.0, default=1.0)
     gamma_trip: float = Field(gt=0.0, le=1.0, default=0.92)
     gamma_move: float = Field(gt=0.0, le=1.0, default=0.92)
     move_cost_per_m: float = Field(ge=0.0, default=0.0008)
     value_gate_threshold: float = Field(ge=0.0, default=0.05)
+    low_demand_zone_threshold: float = Field(ge=0.0, default=6.0)
+    low_demand_gate_boost: float = Field(ge=0.0, default=0.35)
     incentive_scale: float = Field(ge=0.0, default=2000.0)
     crowding_penalty: float = Field(ge=0.0, default=0.35)
 
@@ -139,7 +145,8 @@ def save_value_checkpoint(
     train_seeds: Sequence[int],
     hyperparams: Mapping[str, Any],
     training_loss_history: Sequence[Mapping[str, Any] | float],
-    model_version: str = "rl_value_smdp_v1",
+    rl_config: RLValueConfig | None = None,
+    model_version: str = "rl_value_smdp_v2",
     extra_meta: Mapping[str, Any] | None = None,
 ) -> tuple[Path, Path]:
     """Save ZoneValueNetwork weights (value_net.pt) and metadata (value_meta.json)."""
@@ -153,6 +160,7 @@ def save_value_checkpoint(
     }
     torch.save(payload, net_path)
 
+    resolved_rl_cfg = rl_config if rl_config is not None else RLValueConfig()
     meta: dict[str, Any] = {
         "schema_version": "1.0.0",
         "model_version": model_version,
@@ -162,6 +170,7 @@ def save_value_checkpoint(
         "input_dim": model.input_dim,
         "hidden_dim": model.hidden_dim,
         "train_seeds": [int(s) for s in train_seeds],
+        "rl_value_config": resolved_rl_cfg.model_dump(),
         "hyperparams": dict(hyperparams),
         "training_loss_history": list(training_loss_history),
     }
@@ -286,9 +295,13 @@ def solve_value_bipartite_dispatch(
     blocked_edges: set[str] | None = None,
     taxi_speed_mps: float = 13.89,
     base_reward: float = 5.0,
-    eta_weight: float = 0.01,
-    wait_urgency_weight: float = 0.002,
+    eta_weight: float = 0.08,
+    wait_urgency_weight: float = 0.0,
+    aging_linear_weight: float = 0.004,
+    aging_quadratic_weight: float = 0.8,
+    aging_max_wait_s: float = 300.0,
     gamma_trip: float = 0.92,
+    value_diff_clip: float = 1.0,
 ) -> MatchingResult:
     """Solve exact max-weight bipartite matching (Waiting Calls x Idle Taxis)."""
     result = MatchingResult()
@@ -356,7 +369,13 @@ def solve_value_bipartite_dispatch(
         # Allow leaving call unassigned if no feasible taxi exists
         cost_matrix[c_idx, n_taxis + c_idx] = unassigned_cost + 1e-6 * c_idx
         req_dt = parse_kst_timestamp(call.requested_at)
-        wait_age_s = max(0.0, (snap_dt - req_dt).total_seconds())
+        elapsed_wait_s = max(0.0, (snap_dt - req_dt).total_seconds())
+        wait_ratio = min(2.0, elapsed_wait_s / max(aging_max_wait_s, 1.0))
+        aging_bonus = (
+            aging_linear_weight * elapsed_wait_s
+            + aging_quadratic_weight * (wait_ratio**2)
+            + wait_urgency_weight * elapsed_wait_s
+        )
         v_dropoff = float(zone_values.get(call.dest_zone_id, 0.0))
 
         for t_idx, taxi in enumerate(idle_taxis):
@@ -374,12 +393,14 @@ def solve_value_bipartite_dispatch(
             if eta_s > max_pickup_eta_s:
                 continue
             v_origin = float(zone_values.get(taxi.zone_id, 0.0))
+            value_diff = float(
+                np.clip(gamma_trip * v_dropoff - v_origin, -value_diff_clip, value_diff_clip)
+            )
             pickup_score = (
                 base_reward
                 - eta_weight * eta_s
-                + wait_urgency_weight * wait_age_s
-                + gamma_trip * v_dropoff
-                - v_origin
+                + aging_bonus
+                + value_diff
             )
             # Clamp score away from unassigned_cost so every feasible dispatch beats unassigned
             bounded_score = float(np.clip(pickup_score, -5000.0, 5000.0))
@@ -601,11 +622,15 @@ class RLValueDispatchPolicy(DispatchPolicy):
             self.value_network.eval()
         elif rl_checkpoint_dir is not None:
             city_hash = compute_city_config_hash(city_config)
-            self.value_network, _ = load_value_checkpoint(
+            self.value_network, ckpt_meta = load_value_checkpoint(
                 rl_checkpoint_dir,
                 expected_city_config_hash=city_hash,
                 device=device,
             )
+            if dispatch_config is None and isinstance(ckpt_meta.get("rl_value_config"), Mapping):
+                self.config = self.config.model_copy(
+                    update={"rl_value": RLValueConfig.model_validate(ckpt_meta["rl_value_config"])}
+                )
         else:
             self.value_network = ZoneValueNetwork().to(self.device)
             self.value_network.eval()
@@ -675,7 +700,11 @@ class RLValueDispatchPolicy(DispatchPolicy):
             base_reward=rl_cfg.base_reward,
             eta_weight=rl_cfg.eta_weight,
             wait_urgency_weight=rl_cfg.wait_urgency_weight,
+            aging_linear_weight=rl_cfg.aging_linear_weight,
+            aging_quadratic_weight=rl_cfg.aging_quadratic_weight,
+            aging_max_wait_s=rl_cfg.aging_max_wait_s,
             gamma_trip=rl_cfg.gamma_trip,
+            value_diff_clip=rl_cfg.value_diff_clip,
         )
 
         # 3. Post-dispatch supply/demand & zone values for value-gated repositioning
@@ -701,6 +730,28 @@ class RLValueDispatchPolicy(DispatchPolicy):
         )
         self.last_zone_values = post_values
 
+        # Mild low-demand gate calibration: avoid locking sparse taxis in low-value repositions
+        mean_zone_demand = sum(
+            max(0.0, float(v)) for v in post_supply.demand_30m.values()
+        ) / float(NUM_ZONES)
+        low_demand_ratio = 0.0
+        if (
+            rl_cfg.low_demand_zone_threshold > 0.0
+            and mean_zone_demand < rl_cfg.low_demand_zone_threshold
+        ):
+            low_demand_ratio = float(
+                np.clip(
+                    (rl_cfg.low_demand_zone_threshold - mean_zone_demand)
+                    / rl_cfg.low_demand_zone_threshold,
+                    0.0,
+                    1.0,
+                )
+            )
+        effective_gate_threshold = (
+            rl_cfg.value_gate_threshold + rl_cfg.low_demand_gate_boost * low_demand_ratio
+        )
+        effective_incentive_scale = rl_cfg.incentive_scale * (1.0 - 0.5 * low_demand_ratio)
+
         # 4. Value-gated repositioning (remaining idle taxis x {Hold_i} U {Target Zones})
         candidates = plan_value_gated_repositions(
             snapshot,
@@ -710,7 +761,7 @@ class RLValueDispatchPolicy(DispatchPolicy):
             exclude_vehicle_ids=match_res.assigned_vehicle_ids,
             gamma_move=rl_cfg.gamma_move,
             move_cost_per_m=rl_cfg.move_cost_per_m,
-            value_gate_threshold=rl_cfg.value_gate_threshold,
+            value_gate_threshold=effective_gate_threshold,
             crowding_penalty=rl_cfg.crowding_penalty,
             max_distance_m=self.config.reposition.max_reposition_distance_m,
             max_vehicles=self.config.reposition.max_reposition_vehicles_per_round,
@@ -731,7 +782,7 @@ class RLValueDispatchPolicy(DispatchPolicy):
         # 5. Selective incentives strictly bounded by budget caps
         allocated = allocate_selective_incentives(
             candidates,
-            incentive_scale=rl_cfg.incentive_scale,
+            incentive_scale=effective_incentive_scale,
             bonus_max=self.config.incentives.bonus_max,
             remaining_budget=snapshot.remaining_budget,
             round_budget_cap=self.config.incentives.round_budget_cap,

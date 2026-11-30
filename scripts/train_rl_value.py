@@ -2,7 +2,7 @@
 
 Collects closed-loop vehicle transition tuples (s_origin, reward, s_dest, dt_s, done)
 using real GRU forecasts (CheckpointForecastProvider) on STRICTLY DISJOINT training
-seeds (default 1..48) and pre-test-split NYC TLC windows (never touching test split
+seeds (default 1..96) and pre-test-split NYC TLC windows (never touching test split
 or evaluation seeds 101..110).
 """
 
@@ -56,8 +56,13 @@ from module4_dispatch.runner import (
 from scripts.pipeline_contract import RunManifest, write_run_manifest
 from scripts.run_experiments import RealModelGuardProvider, make_closed_loop_history_builder
 
-DEFAULT_TRAIN_SEEDS: tuple[int, ...] = tuple(range(1, 49))
+DEFAULT_TRAIN_SEED_START: int = 1
+DEFAULT_TRAIN_SEED_END: int = 96
+DEFAULT_TRAIN_SEEDS: tuple[int, ...] = tuple(
+    range(DEFAULT_TRAIN_SEED_START, DEFAULT_TRAIN_SEED_END + 1)
+)
 DEFAULT_EVAL_SEEDS_FORBIDDEN: tuple[int, ...] = tuple(range(101, 111))
+DEFAULT_MAX_REPLAY_SIZE: int = 250_000
 
 
 class _CachedForecastProvider(ForecastProvider):
@@ -468,6 +473,39 @@ def _git_sha() -> str:
         return "unknown"
 
 
+def _build_balanced_rollout_schedule(
+    scen_list: Sequence[ScenarioName],
+    train_seed_list: Sequence[int],
+    fleet_list: Sequence[int],
+    np_rng: np.random.Generator,
+) -> list[tuple[ScenarioName, int, int]]:
+    """Build deterministic, scenario- and fleet-balanced (scenario, seed, fleet) schedule."""
+    per_scen: dict[ScenarioName, list[tuple[ScenarioName, int, int]]] = {}
+    for s_name in scen_list:
+        by_fleet: dict[int, list[tuple[ScenarioName, int, int]]] = {}
+        for n_taxis in fleet_list:
+            seeds_copy = [int(s) for s in train_seed_list]
+            np_rng.shuffle(seeds_copy)  # type: ignore[arg-type]
+            by_fleet[n_taxis] = [(s_name, t_seed, n_taxis) for t_seed in seeds_copy]
+
+        scen_items: list[tuple[ScenarioName, int, int]] = []
+        for idx in range(len(train_seed_list)):
+            fleet_order = list(fleet_list)
+            np_rng.shuffle(fleet_order)  # type: ignore[arg-type]
+            for n_taxis in fleet_order:
+                scen_items.append(by_fleet[n_taxis][idx])
+        per_scen[s_name] = scen_items
+
+    combos: list[tuple[ScenarioName, int, int]] = []
+    n_per_scen = len(train_seed_list) * len(fleet_list)
+    for idx in range(n_per_scen):
+        scen_order = list(scen_list)
+        np_rng.shuffle(scen_order)  # type: ignore[arg-type]
+        for s_name in scen_order:
+            combos.append(per_scen[s_name][idx])
+    return combos
+
+
 def train_rl_value_network(
     *,
     checkpoint_dir: Path | str,
@@ -477,13 +515,16 @@ def train_rl_value_network(
     nyc_data_dir: Path | str | None = None,
     nyc_demand_scale: float = 0.08,
     scenarios: Sequence[ScenarioName] | None = None,
-    train_seeds: Sequence[int] = DEFAULT_TRAIN_SEEDS,
+    train_seeds: Sequence[int] | None = None,
+    train_seed_start: int = DEFAULT_TRAIN_SEED_START,
+    train_seed_end: int = DEFAULT_TRAIN_SEED_END,
     forbidden_eval_seeds: Sequence[int] = DEFAULT_EVAL_SEEDS_FORBIDDEN,
     fleet_sizes: Sequence[int] | None = None,
     duration_s: int | None = None,
-    iterations: int = 6,
-    episodes_per_iter: int = 48,
+    iterations: int = 10,
+    episodes_per_iter: int = 96,
     epochs_per_iter: int = 15,
+    max_replay_size: int = DEFAULT_MAX_REPLAY_SIZE,
     batch_size: int = 256,
     lr: float = 1e-3,
     gamma: float = 0.92,
@@ -495,7 +536,15 @@ def train_rl_value_network(
     seed: int = 2026,
 ) -> dict[str, Any]:
     """Train ZoneValueNetwork with SMDP Semi-Gradient TD(0) and save checkpoint."""
-    train_seed_list = [int(s) for s in train_seeds]
+    if train_seeds is not None:
+        train_seed_list = [int(s) for s in train_seeds]
+    else:
+        if int(train_seed_start) > int(train_seed_end):
+            raise SchemaValidationError(
+                f"train_seed_start ({train_seed_start}) > train_seed_end ({train_seed_end})"
+            )
+        train_seed_list = list(range(int(train_seed_start), int(train_seed_end) + 1))
+
     forbidden_set = {int(s) for s in forbidden_eval_seeds}
     overlap = sorted(set(train_seed_list) & forbidden_set)
     if overlap:
@@ -504,6 +553,8 @@ def train_rl_value_network(
         )
     if not train_seed_list:
         raise SchemaValidationError("train_seeds must be non-empty")
+    if max_replay_size <= 0:
+        raise SchemaValidationError(f"max_replay_size must be > 0, got {max_replay_size}")
 
     city_cfg = load_city_config(city_config_path)
     city_hash = compute_city_config_hash(city_cfg)
@@ -532,16 +583,15 @@ def train_rl_value_network(
     target_net.eval()
     optimizer = torch.optim.AdamW(online_net.parameters(), lr=lr, weight_decay=1e-4)
 
-    replay = ReplayBuffer(capacity=150_000)
+    replay = ReplayBuffer(capacity=int(max_replay_size))
     history: list[dict[str, Any]] = []
 
-    # Build deterministic schedule of (scenario, train_seed, num_taxis) rollout combos
-    combos: list[tuple[ScenarioName, int, int]] = []
-    for t_seed in train_seed_list:
-        for s_name in scen_list:
-            for n_taxis in fleet_list:
-                combos.append((s_name, t_seed, n_taxis))
-    np_rng.shuffle(combos)  # type: ignore[arg-type]
+    combos = _build_balanced_rollout_schedule(
+        scen_list=scen_list,
+        train_seed_list=train_seed_list,
+        fleet_list=fleet_list,
+        np_rng=np_rng,
+    )
 
     pool: ProcessPoolExecutor | None = None
     if workers > 1:
@@ -577,9 +627,11 @@ def train_rl_value_network(
             cpu_weights = {k: v.detach().cpu() for k, v in online_net.state_dict().items()}
 
             tasks: list[tuple[ScenarioName, int, int, int, float, dict[str, Any]]] = []
+            scen_counts: dict[str, int] = {str(s): 0 for s in scen_list}
             for _ in range(episodes_per_iter):
                 s_name, t_seed, n_taxis = combos[combo_cursor % len(combos)]
                 combo_cursor += 1
+                scen_counts[str(s_name)] = scen_counts.get(str(s_name), 0) + 1
                 tasks.append((s_name, t_seed, n_taxis, sim_duration, eps, cpu_weights))
 
             if pool is not None:
@@ -620,6 +672,7 @@ def train_rl_value_network(
                     "mean_completed_calls": iter_completed / max(1, len(results)),
                     "mean_huber_loss": mean_loss,
                     "final_huber_loss": final_loss,
+                    "scenario_counts": scen_counts,
                 }
             )
             print(
@@ -637,6 +690,7 @@ def train_rl_value_network(
         "iterations": iterations,
         "episodes_per_iter": episodes_per_iter,
         "epochs_per_iter": epochs_per_iter,
+        "max_replay_size": int(max_replay_size),
         "batch_size": batch_size,
         "lr": lr,
         "gamma": gamma,
@@ -656,7 +710,8 @@ def train_rl_value_network(
         train_seeds=train_seed_list,
         hyperparams=hyperparams,
         training_loss_history=history,
-        model_version="rl_value_smdp_v1",
+        rl_config=disp_cfg.rl_value,
+        model_version="rl_value_smdp_v2",
         extra_meta={
             "forecast_checkpoint_dir": str(checkpoint_dir),
             "forecast_model_version": model_version,
@@ -677,7 +732,7 @@ def train_rl_value_network(
         master_seed=seed,
         policy_name="D_rl_value_dispatch",
         data_version=data_version,
-        model_version=f"{model_version}+rl_value_smdp_v1",
+        model_version=f"{model_version}+rl_value_smdp_v2",
         environment={
             "python": platform.python_version(),
             "platform": platform.platform(),
@@ -714,12 +769,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--nyc-data-dir", default=None)
     parser.add_argument("--nyc-demand-scale", type=float, default=0.08)
     parser.add_argument("--scenarios", nargs="+", default=None)
-    parser.add_argument("--train-seeds", nargs="+", type=int, default=list(DEFAULT_TRAIN_SEEDS))
+    parser.add_argument("--train-seeds", nargs="+", type=int, default=None)
+    parser.add_argument("--train-seed-start", type=int, default=DEFAULT_TRAIN_SEED_START)
+    parser.add_argument("--train-seed-end", type=int, default=DEFAULT_TRAIN_SEED_END)
     parser.add_argument("--fleet-sizes", nargs="+", type=int, default=None)
     parser.add_argument("--duration-s", type=int, default=None)
-    parser.add_argument("--iterations", type=int, default=6)
-    parser.add_argument("--episodes-per-iter", type=int, default=48)
+    parser.add_argument("--iterations", type=int, default=10)
+    parser.add_argument("--episodes-per-iter", type=int, default=96)
     parser.add_argument("--epochs-per-iter", type=int, default=15)
+    parser.add_argument("--max-replay-size", type=int, default=DEFAULT_MAX_REPLAY_SIZE)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--gamma", type=float, default=0.92)
@@ -740,11 +798,14 @@ def main(argv: list[str] | None = None) -> int:
         nyc_demand_scale=args.nyc_demand_scale,
         scenarios=args.scenarios,
         train_seeds=args.train_seeds,
+        train_seed_start=args.train_seed_start,
+        train_seed_end=args.train_seed_end,
         fleet_sizes=args.fleet_sizes,
         duration_s=args.duration_s,
         iterations=args.iterations,
         episodes_per_iter=args.episodes_per_iter,
         epochs_per_iter=args.epochs_per_iter,
+        max_replay_size=args.max_replay_size,
         batch_size=args.batch_size,
         lr=args.lr,
         gamma=args.gamma,
