@@ -1,6 +1,6 @@
 # Kakao Mobility: 택시 수요 예측 및 동적 배차 디지털 트윈
 
-**실제 NYC TLC Yellow Taxi 2025(Manhattan 3×3 9개 구역, 18주 423만 건) 및 Open-Meteo 실측 기상 데이터 수집 → 시공간 인과 전처리 → PyTorch LSTM/GRU 30분 다중 시점 수요 예측 → 동적 배차·재배치·인센티브 폐루프 시뮬레이션(확장 KPI/ROI) → Unity HDRP 3D 시각화 및 HUD 재생**까지 전 과정을 재현 가능하게 구현한 프로젝트입니다.
+**실제 NYC TLC Yellow Taxi 2025(Manhattan 3×3 9개 구역, 18주 423만 건) 및 Open-Meteo 실측 기상 데이터 수집 → 시공간 인과 전처리 → PyTorch LSTM/GRU 30분 다중 시점 수요 예측 → 동적 배차·재배치·인센티브 및 SMDP TD(0) RL 가치 기반 배차(Policy A/B/C/D v2) 폐루프 시뮬레이션(확장 KPI/ROI) → Unity HDRP 3D 시각화 및 HUD 재생**까지 전 과정을 재현 가능하게 구현한 프로젝트입니다.
 
 > [!NOTE]
 > 구 합성 실험 산출물(`outputs/server/`)은 실제 NYC TLC 2025 기반 산출물(`outputs/nyc_real/`)로 대체되었으며, 빠른 CPU 스모크 재현(`outputs/repro/`) 및 전체 계약·단위·통합 테스트는 그대로 유지됩니다.
@@ -27,8 +27,8 @@ Kakao-Mobility/
 │   └── unity/                 # Unity 6000.6.7f1 HDRP 프로젝트 (TaxiCity.unity, C# 재생기/HUD, 에디터 검증기)
 ├── module2_preprocessing/     # 3×3 격자·Geohash 공간 인덱싱, 결측 처리, 인과 피처, 12/3/3주 분할
 ├── module3_prediction/        # 기준 모델 3종, PyTorch LSTM/GRU, 동일 예산 튜닝, 3-seed 학습·평가, CPU 추론
-├── module4_dispatch/          # 기본 배차(A), 예측 기반 재배치(B), 동적 인센티브(C), 기사 반응, 확장 KPI/ROI·신뢰구간
-├── scripts/                   # 계약 검사(check_contracts.py), 매니페스트 계약, A/B/C 폐루프 실험 실행기(run_experiments.py)
+├── module4_dispatch/          # 기본 배차(A), 예측 재배치(B), 동적 인센티브(C), SMDP RL 가치 기반 이분 매칭·재배치(D: rl_value.py), 확장 KPI/ROI
+├── scripts/                   # 계약 검사(check_contracts.py), Policy D SMDP 학습(train_rl_value.py), 병렬 A/B/C/D 실험(run_experiments.py)
 ├── tests/                     # contracts, data, preprocessing, prediction, simulation, dispatch, integration 테스트
 ├── notebooks/                 # 01_synthetic_eda.ipynb, 02_prediction_comparison.ipynb, 03_dispatch_comparison.ipynb
 ├── docs/                      # DEVELOPMENT_PLAN.md, DATASET.md, PREDICTION.md, SIMULATION.md, DISPATCH.md, ASSET_MANIFEST.md, UNITY_SETUP.md
@@ -143,14 +143,35 @@ export PYTHONPATH=.
   --preprocessed-dir outputs/nyc_real/full_prep \
   --output-dir outputs/nyc_real/cpu_predict --device cpu
 
-# 7) 실수요 기반 6개 시나리오 × 10 seeds × A/B/C + 민감도 스윕 확장 KPI 실험 (총 600 runs)
-.venv/bin/python -m scripts.run_experiments \
+# 7) Policy D v2 시공간 가치함수(ZoneValueNetwork) SMDP TD(0) 학습
+#    - module4_dispatch/rl_value.py (11->64->64->1 MLP, 정확 이분 매칭 + 에이징 보너스 + value_diff 클리핑 + 저수요 게이팅)
+#    - scripts/train_rl_value.py (평가 시드 101..110 및 test split 완전 분리)
+.venv/bin/python -m scripts.train_rl_value \
   --checkpoint-dir outputs/nyc_real/full_train/checkpoints/gru_seed456 \
   --nyc-data-dir outputs/nyc_real/full_data \
-  --output-dir outputs/nyc_real/experiments \
-  --run-id nyc_experiments_01 --device cpu \
-  --default-taxis 5 --fleet-sizes 3 5 10
+  --output-dir outputs/nyc_real/rl_value_v2 \
+  --train-seed-start 1 --train-seed-end 96 \
+  --iterations 10 --episodes-per-iter 96 \
+  --max-replay-size 250000 --workers 16
+
+# 8) 실수요 기반 6개 시나리오 × 10 seeds × A/B/C/D(v2) + 민감도 스윕 병렬 벤치마크 (총 800 runs)
+.venv/bin/python -m scripts.run_experiments \
+  --checkpoint-dir outputs/nyc_real/full_train/checkpoints/gru_seed456 \
+  --rl-checkpoint-dir outputs/nyc_real/rl_value_v2 \
+  --nyc-data-dir outputs/nyc_real/full_data \
+  --output-dir outputs/nyc_real/experiments_abcd_v2 \
+  --run-id nyc_experiments_abcd_v2 --device cpu \
+  --default-taxis 5 --fleet-sizes 3 5 10 --workers 8
 ```
+
+### 5.1 Policy D (`D_rl_value_dispatch`) 구조 요약
+
+- **`module4_dispatch/rl_value.py`**:
+  - `ZoneValueNetwork`: 9개 구역별 11차원 정규화 상태(`demand_30m_norm`, `capacity_30m_norm`, `pressure_norm`, `waiting_calls_norm`, `neighbor_avg_demand_norm`, `neighbor_avg_capacity_norm`, `remaining_budget_ratio`, `sin_hour`, `cos_hour`, `zone_row_norm`, `zone_col_norm`)로부터 구역 미래 가치 $V(z, t)$를 예측하는 경량 MLP(`11 → 64 → 64 → 1`).
+  - `solve_value_bipartite_dispatch`: `scipy.optimize.linear_sum_assignment` 기반 호출-차량 최대 가중치 이분 매칭(대기시간 선형/제곱 에이징 보너스 + `value_diff` 클리핑 포함).
+  - `plan_value_gated_repositions` / `allocate_selective_incentives`: 명시적 `Hold_i` 열을 포함한 확장 이분 매칭으로 순이득이 양수일 때만 재배치·인센티브를 제안(저수요 구간 임계치 보정 + Policy B/C와 동일한 `IncentiveLedger`·기사 반응 계약 공유).
+- **`scripts/train_rl_value.py`**:
+  - 학습 구간(`pre-test-split`) NYC TLC 창 및 비겹침 학습 시드(`1..96`)에서 폐루프 롤아웃 전이(`SMDPTransition`)를 병렬 수집하여 Huber TD(0) 손실과 소프트 타깃 업데이트로 학습(`outputs/nyc_real/rl_value_v2/value_net.pt`, `value_meta.json`).
 
 ---
 
