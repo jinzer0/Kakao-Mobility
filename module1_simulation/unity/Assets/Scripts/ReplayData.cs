@@ -112,4 +112,36 @@ namespace KakaoMobility.Replay
             WasSorted = wasSorted;
         }
     }
+
+    [Serializable]
+    public sealed class DemoCatalogEntry
+    {
+        public string id;
+        public string scenario;
+        public string policy;
+        public int numTaxis;
+        public int durationS;
+        public long seed;
+        public string path;
+        public string sha256;
+        public int totalCalls;
+        public int completedCalls;
+        public int abandonedCount;
+        public float meanWaitS;
+        public float unservedRate;
+        public float incentiveCost;
+        public float remainingBudget;
+        public bool isDefault;
+    }
+
+    [Serializable]
+    public sealed class DemoCatalogData
+    {
+        public string dataSource;
+        public int numTaxis;
+        public int durationS;
+        public long seed;
+        public string defaultId;
+        public List<DemoCatalogEntry> entries = new();
+    }
 }

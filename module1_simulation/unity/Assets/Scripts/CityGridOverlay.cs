@@ -5,6 +5,7 @@ namespace KakaoMobility.City
     /// <summary>
     /// Renders logical 3x3 city grid boundaries, road axes (0..300m), and stop-line markers
     /// matching configs/city.yaml so Python coordinates can be visually compared against 3D map.
+    /// Debug Gizmos are hidden by default to keep screenshots and play view clean.
     /// </summary>
     [ExecuteAlways]
     public sealed class CityGridOverlay : MonoBehaviour
@@ -15,11 +16,12 @@ namespace KakaoMobility.City
         public int rows = 3;
         public int cols = 3;
         public float overlayY = 0.15f;
-        public bool drawInScene = true;
+        public bool drawInScene = false;
+        public bool showDebugLines = false;
 
         private void OnDrawGizmos()
         {
-            if (!drawInScene) return;
+            if (!showDebugLines || !drawInScene) return;
 
             float maxX = gridOriginX + cols * blockSizeM;
             float maxZ = gridOriginZ + rows * blockSizeM;

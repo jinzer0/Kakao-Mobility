@@ -1,7 +1,43 @@
 # Unity 3D Setup, Asset Restoration & Replay Guide
 
-작성일: 2026-11-29 (Asia/Seoul)  
+작성일: 2026-12-07 (Asia/Seoul)  
 기준 환경: macOS (arm64), Unity Editor `6000.6.7f1` (HDRP `17.6.0`, uGUI `2.6.0`, Linear Color Space)
+
+---
+
+## 0. 1분 Mac Unity Play 실행 가이드 (10-Taxi Policy D v2 라이브 데모)
+
+`TaxiCity.unity`는 정적 V01 씬 무결성(`taxis=3, passengers=5, general=20, autonomous=1, obstacles=2`)을 유지하면서, Play 시 `outputs/unity_demo_10taxis/demo_catalog.json`을 자동 로드하여 **10대 택시 + 확장 승객 풀(최대 60)** 을 런타임에 동적 생성합니다.
+
+1. **재생 로그 준비 (최초 1회)**
+   - **로컬 스모크 (합성 수요, Mac 단독)**:
+     ```bash
+     PYTHONPATH=. .venv/bin/python -m scripts.generate_unity_demo_replays --duration-s 300 --num-taxis 10 --seed 101
+     ```
+   - **실제 NYC TLC 2025 30분 리플레이 (`tml-server` 생성 후 Mac으로 rsync)**:
+     ```bash
+     # tml-server에서 실행
+     cd /home/tmluser2/codes/Kakao-Mobility && PYTHONPATH=. .venv/bin/python -m scripts.generate_unity_demo_replays \
+       --checkpoint-dir outputs/nyc_real/full_train/checkpoints/gru_seed456 \
+       --rl-checkpoint-dir outputs/nyc_real/rl_value_v2 \
+       --nyc-data-dir outputs/nyc_real/full_data \
+       --output-dir outputs/unity_demo_10taxis \
+       --num-taxis 10 --duration-s 1800 --seed 101
+
+     # Mac에서 결과 동기화
+     rsync -avz tml-server:/home/tmluser2/codes/Kakao-Mobility/outputs/unity_demo_10taxis/ \
+       /Users/kjy/Desktop/Codes/university/university_26-2/Kakao-Mobility/outputs/unity_demo_10taxis/
+     ```
+2. **Unity 열기 & Play**
+   - Unity Hub에서 `module1_simulation/unity` 프로젝트를 Unity `6000.6.7f1`로 엽니다(열기 전 `Temp/UnityLockfile` 부재 확인, batchmode 작업과 동시 실행 금지).
+   - Project 창에서 `Assets/Scenes/TaxiCity.unity`를 열고 상단 **Play ▶** 버튼을 누릅니다.
+   - 기본값으로 **`Concentrated Peak` + `Policy D (RL v2)` (10 taxis)** 가 자동 재생됩니다.
+3. **Play 모드 실시간 조작**
+   - **우측 하단 스위처**: `Policy D (RL v2)` / `Policy C (Incentive)` / `Policy A (Baseline)` 및 `Concentrated Peak` / `Normal` / `Rain` / `Obstacle` 원클릭 전환
+   - **카메라 뷰**: `Cam: Overview` (3×3 전체 조감), `Cam: Follow Taxi` (활성 택시 추적, 재클릭 시 다음 택시 순환), `Cam: Street` (교차로 근접 뷰)
+   - **재생 제어**: `Play / Pause`, `< Prev` / `Next >`, 배속(`1x`, `2x`, `5x`, `10x`), 타임라인 스크럽 슬라이더
+   - **택시 루프 비콘 색상**: `Green = Idle`, `Amber = ToPickup`, `Blue = Occupied`, `Magenta = Repositioning`
+4. **종료 시**: Play 중지 후 Unity Editor를 깔끔히 종료합니다.
 
 ---
 
@@ -92,10 +128,11 @@ done
 ## 4. `common.replay` JSONL 로그 재생 및 HUD
 
 1. `Assets/Scenes/TaxiCity.unity`의 `SimulationManager` → `ReplayController` 컴포넌트가 로그를 읽는다.
-2. 기본 경로는 `../../tests/contracts/fixtures/replay_sample.jsonl` (상단 HUD에 `[TEST FIXTURE]` 배지 표시)이며, 실제 Python 엔진/모델 실행 로그는 Inspector의 `replayFilePath`를 변경하거나 실행 인자 `-replayLog <절대/상대경로>`로 지정한다(상단 HUD에 `[ENGINE LOG]` 배지 표시).
+2. 실행 인자 `-replayLog <절대/상대경로>`가 없으면 `../../outputs/unity_demo_10taxis/demo_catalog.json`을 우선 자동 로드해 기본 데모(`concentrated_demand` + `D_rl_value_dispatch`, 10대)를 재생하며, 카탈로그가 없을 때는 `../../tests/contracts/fixtures/replay_sample.jsonl`(`[TEST FIXTURE]`)로 폴백한다.
 3. **HUD 표시 항목**:
-   - 상단 바: 모드(`[TEST FIXTURE]`/`[ENGINE LOG]`), `run_id`, `policy_name`, Asia/Seoul 타임스탬프, `tick`
-   - 좌측 패널: 택시 상태별 대수(`Idle`/`Pickup`/`Occ`/`Repo`), 일반 차량(`20`), 자율주행(`1`), 가시 승객 풀(`visible/pool`), 전체 대기 호출(`total_waiting_calls`), 잔여 예산(`remaining_budget`), 최근 인센티브 이벤트 이력
-   - 우측 3×3 매트릭스: `(0,0)`..`(2,2)` 구역별 `D_30m`, `S_30m`, `Idle`, `Pressure`, `Bonus` 히트맵
-   - 하단 제어 바: `Play / Pause`, `< Prev`, `Next >`, `Speed` (`0.5x`~`10.0x`), 타임라인 슬라이더
+   - 상단 바: 모드(`[TEST FIXTURE]`/`[ENGINE LOG]`), 시나리오·정책명, `run_id`, Asia/Seoul 타임스탬프, `tick`
+   - 좌측 패널: 택시 상태별 대수(`Idle`/`Pickup`/`Occ`/`Repo`) 및 비콘 범례, 일반 차량(`20`), 자율주행(`1`), 동적 승객 마커(`visible/pool`), 대기/배차/탑승/큐 수, 누적 완료·취소 호출 수, 평균 대기시간, 인센티브 지출·잔여 예산, 최근 인센티브 이벤트 이력
+   - 우측 상단 3×3 매트릭스: `(0,0)`..`(2,2)` 구역별 `D_30m`, `S_30m`, `Idle`, `Pressure`, `Bonus` 히트맵
+   - 우측 하단 스위처 패널: `Policy D (RL v2)` / `Policy C` / `Policy A` 버튼, 시나리오(`Concentrated Peak` / `Normal` / `Rain` / `Obstacle`) 버튼, 카메라 뷰(`Overview` / `Follow Taxi` / `Street`) 버튼, 카탈로그 요약 KPI
+   - 하단 제어 바: `Play / Pause`, `< Prev`, `Next >`, 배속(`1x`, `2x`, `5x`, `10x`), 뷰 전환 버튼, 타임라인 슬라이더
 4. **오류 처리**: 파일 미존재, `schema_version` 불일치, `city_config_hash` 불일치, 손상된 JSON 라인, 엄격 모드의 역순/중복 프레임 시 성공 화면 대신 상단 적색 `REPLAY ERROR` 배지와 오류 메시지를 명시적으로 출력한다.

@@ -6,7 +6,7 @@ namespace KakaoMobility.City
 {
     /// <summary>
     /// Visual controller for a single vehicle driven exclusively by Python replay state.
-    /// Handles position/yaw interpolation, wheel spin animation, status beacon, and optional trail.
+    /// Handles position/yaw interpolation, wheel spin animation, status beacon/halo, and optional debug trail.
     /// </summary>
     public sealed class VehicleView : MonoBehaviour
     {
@@ -21,10 +21,12 @@ namespace KakaoMobility.City
         [Header("Visual Indicators")]
         public Renderer statusIndicatorRenderer;
         public LineRenderer trailRenderer;
+        public bool showDebugLines = false;
 
         private readonly List<Transform> _wheelTransforms = new();
         private Animator[] _animators;
         private MaterialPropertyBlock _mpb;
+        private Renderer _overviewHaloRenderer;
         private Vector3 _targetPosition;
         private Quaternion _targetRotation;
         private bool _hasTarget;
@@ -40,6 +42,7 @@ namespace KakaoMobility.City
             _mpb = new MaterialPropertyBlock();
             _targetPosition = transform.position;
             _targetRotation = transform.rotation;
+            ApplyVisualSettings();
         }
 
         public void CacheAnimatorsAndWheels()
@@ -56,16 +59,96 @@ namespace KakaoMobility.City
             }
         }
 
+        public void ApplyVisualSettings()
+        {
+            if (_mpb == null) _mpb = new MaterialPropertyBlock();
+
+            if (trailRenderer != null)
+            {
+                trailRenderer.enabled = showDebugLines;
+                if (!showDebugLines)
+                {
+                    _trailPoints.Clear();
+                    trailRenderer.positionCount = 0;
+                }
+            }
+
+            if (role == "taxi")
+            {
+                if (statusIndicatorRenderer != null)
+                {
+                    statusIndicatorRenderer.enabled = true;
+                    statusIndicatorRenderer.transform.localPosition = new Vector3(0f, 2.55f, 0f);
+                    statusIndicatorRenderer.transform.localScale = new Vector3(1.45f, 1.0f, 1.45f);
+                }
+                EnsureOverviewHalo(enabled: true);
+            }
+            else if (role == "autonomous")
+            {
+                if (statusIndicatorRenderer != null)
+                {
+                    statusIndicatorRenderer.enabled = true;
+                    statusIndicatorRenderer.transform.localPosition = new Vector3(0f, 2.55f, 0f);
+                    statusIndicatorRenderer.transform.localScale = new Vector3(1.25f, 0.95f, 1.25f);
+                }
+                EnsureOverviewHalo(enabled: false);
+            }
+            else
+            {
+                // Keep general traffic visually clean without floating status spheres
+                if (statusIndicatorRenderer != null)
+                    statusIndicatorRenderer.enabled = false;
+                EnsureOverviewHalo(enabled: false);
+            }
+
+            UpdateStatusColor();
+        }
+
+        private void EnsureOverviewHalo(bool enabled)
+        {
+            Transform existing = transform.Find("OverviewHalo");
+            if (existing != null)
+            {
+                _overviewHaloRenderer = existing.GetComponent<Renderer>();
+                existing.gameObject.SetActive(enabled);
+                return;
+            }
+            if (!enabled) return;
+
+            var haloGo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            haloGo.name = "OverviewHalo";
+            haloGo.transform.SetParent(transform, false);
+            haloGo.transform.localPosition = new Vector3(0f, 2.48f, 0f);
+            haloGo.transform.localScale = new Vector3(2.85f, 0.05f, 2.85f);
+
+            Collider col = haloGo.GetComponent<Collider>();
+            if (col != null)
+            {
+                if (Application.isPlaying) Destroy(col);
+                else DestroyImmediate(col);
+            }
+
+            _overviewHaloRenderer = haloGo.GetComponent<Renderer>();
+            if (_overviewHaloRenderer != null && statusIndicatorRenderer != null && statusIndicatorRenderer.sharedMaterial != null)
+            {
+                _overviewHaloRenderer.sharedMaterial = statusIndicatorRenderer.sharedMaterial;
+            }
+        }
+
         public void ApplyReplayState(VehicleReplayState state, float interpFactor, bool immediate)
         {
             if (state == null) return;
 
+            bool roleChanged = !string.Equals(role, state.role, System.StringComparison.Ordinal);
             vehicleId = state.vehicleId;
             role = state.role;
             bodyType = state.bodyType;
             currentStatus = state.status;
             currentSpeedMps = state.speedMps;
             currentWheelSpinDps = state.wheelSpinDps;
+
+            if (roleChanged)
+                ApplyVisualSettings();
 
             _targetPosition = new Vector3(state.xM, roadBaseY + state.yM, state.zM);
             _targetRotation = Quaternion.Euler(0f, state.yawDeg, 0f);
@@ -150,25 +233,51 @@ namespace KakaoMobility.City
 
         public void UpdateStatusColor()
         {
-            if (statusIndicatorRenderer == null) return;
             if (_mpb == null) _mpb = new MaterialPropertyBlock();
 
             Color c = GetColorForRoleAndStatus(role, currentStatus);
-            statusIndicatorRenderer.GetPropertyBlock(_mpb);
-            _mpb.SetColor(BaseColorId, c);
-            _mpb.SetColor(EmissiveColorId, c * 1.5f);
-            statusIndicatorRenderer.SetPropertyBlock(_mpb);
+            float emissiveBoost = role == "taxi" ? 3.2f : (role == "autonomous" ? 2.4f : 0.2f);
+
+            if (statusIndicatorRenderer != null && statusIndicatorRenderer.enabled)
+            {
+                statusIndicatorRenderer.GetPropertyBlock(_mpb);
+                _mpb.SetColor(BaseColorId, c);
+                _mpb.SetColor(EmissiveColorId, c * emissiveBoost);
+                statusIndicatorRenderer.SetPropertyBlock(_mpb);
+            }
+
+            if (_overviewHaloRenderer != null && _overviewHaloRenderer.gameObject.activeSelf)
+            {
+                _overviewHaloRenderer.GetPropertyBlock(_mpb);
+                _mpb.SetColor(BaseColorId, c);
+                _mpb.SetColor(EmissiveColorId, c * 3.5f);
+                _overviewHaloRenderer.SetPropertyBlock(_mpb);
+            }
         }
 
         public void ClearTrail()
         {
             _trailPoints.Clear();
-            if (trailRenderer != null) trailRenderer.positionCount = 0;
+            if (trailRenderer != null)
+            {
+                trailRenderer.positionCount = 0;
+                trailRenderer.enabled = showDebugLines;
+            }
         }
 
         private void RecordTrailPoint(Vector3 pos)
         {
-            if (trailRenderer == null) return;
+            if (!showDebugLines || trailRenderer == null)
+            {
+                if (trailRenderer != null && trailRenderer.enabled)
+                {
+                    trailRenderer.enabled = false;
+                    trailRenderer.positionCount = 0;
+                }
+                return;
+            }
+
+            trailRenderer.enabled = true;
             Vector3 lifted = new Vector3(pos.x, pos.y + 0.35f, pos.z);
             if (_trailPoints.Count > 0 && Vector3.Distance(_trailPoints[_trailPoints.Count - 1], lifted) < 1.0f)
                 return;
@@ -182,16 +291,16 @@ namespace KakaoMobility.City
         public static Color GetColorForRoleAndStatus(string vehicleRole, string status)
         {
             if (vehicleRole == "autonomous")
-                return new Color(0.0f, 0.90f, 1.0f, 1.0f); // Cyan for autonomous role
+                return new Color(0.0f, 0.92f, 1.0f, 1.0f); // Cyan for autonomous role
             if (vehicleRole == "general")
-                return new Color(0.65f, 0.70f, 0.78f, 1.0f); // Neutral slate
+                return new Color(0.55f, 0.60f, 0.68f, 1.0f); // Neutral slate
 
             return status switch
             {
-                "idle" => new Color(0.18f, 0.80f, 0.44f, 1.0f),         // Green
-                "to_pickup" => new Color(0.95f, 0.61f, 0.07f, 1.0f),    // Amber
-                "occupied" => new Color(0.20f, 0.60f, 0.86f, 1.0f),     // Blue
-                "repositioning" => new Color(0.61f, 0.35f, 0.71f, 1.0f),// Purple
+                "idle" => new Color(0.14f, 0.92f, 0.40f, 1.0f),         // Bright Green
+                "to_pickup" => new Color(1.00f, 0.78f, 0.08f, 1.0f),    // Bright Amber / Yellow
+                "occupied" => new Color(0.10f, 0.72f, 1.00f, 1.0f),     // Bright Blue / Cyan
+                "repositioning" => new Color(0.95f, 0.20f, 0.90f, 1.0f),// Bright Magenta
                 _ => Color.white
             };
         }

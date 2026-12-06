@@ -76,6 +76,12 @@ namespace KakaoMobility.Editor
             string outDir = ResolveRepoRelativePath(string.IsNullOrWhiteSpace(cliOutDir) ? DefaultScreenshotRelDir : cliOutDir, repoRoot);
             Directory.CreateDirectory(outDir);
 
+            foreach (CityGridOverlay grid in UnityEngine.Object.FindObjectsByType<CityGridOverlay>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                grid.showDebugLines = false;
+            }
+
+            ctrl.LoadCatalogIfExists();
             if (!ctrl.LoadReplayFile(replayPath))
                 throw new InvalidOperationException($"Failed to load replay log '{replayPath}': {ctrl.LastError}");
 

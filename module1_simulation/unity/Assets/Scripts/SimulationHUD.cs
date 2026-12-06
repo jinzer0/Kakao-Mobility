@@ -9,8 +9,9 @@ using UnityEngine.UI;
 namespace KakaoMobility.City
 {
     /// <summary>
-    /// Displays simulation clock (Asia/Seoul), run metadata, 3x3 demand/supply/incentive matrix,
-    /// fleet & queue summary, playback controls, and explicit validation error banner.
+    /// Displays simulation clock (Asia/Seoul), run metadata, live fleet/call/incentive KPIs,
+    /// 3x3 demand/supply/incentive matrix, Policy D/C/A + Scenario switchers, Camera controls,
+    /// playback speed buttons (1x/2x/5x/10x), and explicit validation error banner.
     /// </summary>
     public sealed class SimulationHUD : MonoBehaviour
     {
@@ -23,12 +24,25 @@ namespace KakaoMobility.City
         private Text _fleetSummaryText;
         private Text _incentiveLogText;
         private Text _playbackStatusText;
+        private Text _catalogSummaryText;
+        private Text _cameraCycleBtnText;
+        private Text _playPauseBtnText;
         private Slider _timelineSlider;
         private bool _suppressSliderCallback;
+
         private readonly Image[] _zoneCellBg = new Image[9];
         private readonly Text[] _zoneCellText = new Text[9];
         private readonly List<string> _recentIncentives = new();
         private Font _uiFont;
+
+        private readonly Dictionary<string, Image> _policyButtonBg = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Image> _scenarioButtonBg = new(StringComparer.Ordinal);
+        private readonly Dictionary<CameraViewMode, Image> _cameraButtonBg = new();
+        private readonly Dictionary<float, Image> _speedButtonBg = new();
+
+        private static readonly Color BtnDefaultColor = new(0.16f, 0.24f, 0.38f, 0.95f);
+        private static readonly Color BtnActiveColor = new(0.11f, 0.58f, 0.72f, 1.0f);
+        private static readonly Color BtnPolicyDActiveColor = new(0.12f, 0.62f, 0.44f, 1.0f);
 
         private static readonly string[] CanonicalZones =
         {
@@ -83,21 +97,22 @@ namespace KakaoMobility.City
             BuildErrorBanner(canvasGo.transform);
             BuildLeftFleetPanel(canvasGo.transform);
             BuildRightZoneMatrix(canvasGo.transform);
+            BuildRightControlPanel(canvasGo.transform);
             BuildBottomPlaybackBar(canvasGo.transform);
         }
 
         private void BuildTopHeaderBar(Transform parent)
         {
             GameObject bar = CreatePanel("TopHeaderBar", parent, new Vector2(0f, 1f), new Vector2(1f, 1f),
-                new Vector2(0f, -64f), new Vector2(0f, 0f), new Color(0.06f, 0.08f, 0.13f, 0.88f));
+                new Vector2(0f, -56f), new Vector2(0f, 0f), new Color(0.05f, 0.08f, 0.13f, 0.90f));
             _headerText = CreateText("HeaderText", bar.transform, new Vector2(16f, 4f), new Vector2(-16f, -4f),
-                18, TextAnchor.MiddleLeft, Color.white, FontStyle.Bold);
+                17, TextAnchor.MiddleLeft, Color.white, FontStyle.Bold);
             _headerText.text = "Kakao Mobility 3x3 Digital Twin | Waiting for replay log...";
         }
 
         private void BuildErrorBanner(Transform parent)
         {
-            _errorBanner = CreatePanel("ErrorBanner", parent, new Vector2(0.15f, 0.84f), new Vector2(0.85f, 0.92f),
+            _errorBanner = CreatePanel("ErrorBanner", parent, new Vector2(0.18f, 0.85f), new Vector2(0.82f, 0.93f),
                 Vector2.zero, Vector2.zero, new Color(0.75f, 0.12f, 0.12f, 0.95f));
             _errorText = CreateText("ErrorText", _errorBanner.transform, new Vector2(16f, 4f), new Vector2(-16f, -4f),
                 17, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
@@ -106,47 +121,47 @@ namespace KakaoMobility.City
 
         private void BuildLeftFleetPanel(Transform parent)
         {
-            GameObject panel = CreatePanel("LeftFleetPanel", parent, new Vector2(0f, 0.18f), new Vector2(0f, 0.92f),
-                new Vector2(16f, 0f), new Vector2(390f, -12f), new Color(0.06f, 0.08f, 0.13f, 0.82f));
+            GameObject panel = CreatePanel("LeftFleetPanel", parent, new Vector2(0f, 0.105f), new Vector2(0f, 0.935f),
+                new Vector2(16f, 0f), new Vector2(396f, 0f), new Color(0.05f, 0.08f, 0.13f, 0.84f));
 
-            Text title = CreateText("FleetTitle", panel.transform, new Vector2(14f, -38f), new Vector2(-14f, -8f),
-                16, TextAnchor.UpperLeft, new Color(0.40f, 0.85f, 1.0f), FontStyle.Bold);
-            title.rectTransform.anchorMin = new Vector2(0f, 1f);
-            title.rectTransform.anchorMax = new Vector2(1f, 1f);
-            title.rectTransform.offsetMin = new Vector2(14f, -38f);
-            title.rectTransform.offsetMax = new Vector2(-14f, -8f);
-            title.text = "FLEET, QUEUE & BUDGET";
+            Text title = CreateText("FleetTitle", panel.transform, Vector2.zero, Vector2.zero,
+                15, TextAnchor.MiddleLeft, new Color(0.40f, 0.85f, 1.0f), FontStyle.Bold);
+            title.rectTransform.anchorMin = new Vector2(0f, 0.945f);
+            title.rectTransform.anchorMax = new Vector2(1f, 0.99f);
+            title.rectTransform.offsetMin = new Vector2(14f, 0f);
+            title.rectTransform.offsetMax = new Vector2(-14f, 0f);
+            title.text = "FLEET, LIVE KPI & BUDGET";
 
             _fleetSummaryText = CreateText("FleetBody", panel.transform, Vector2.zero, Vector2.zero,
-                14, TextAnchor.UpperLeft, new Color(0.92f, 0.94f, 0.98f), FontStyle.Normal);
-            _fleetSummaryText.rectTransform.anchorMin = new Vector2(0f, 0.42f);
-            _fleetSummaryText.rectTransform.anchorMax = new Vector2(1f, 0.93f);
-            _fleetSummaryText.rectTransform.offsetMin = new Vector2(14f, 6f);
-            _fleetSummaryText.rectTransform.offsetMax = new Vector2(-14f, -6f);
+                14, TextAnchor.UpperLeft, new Color(0.93f, 0.95f, 0.99f), FontStyle.Normal);
+            _fleetSummaryText.rectTransform.anchorMin = new Vector2(0f, 0.44f);
+            _fleetSummaryText.rectTransform.anchorMax = new Vector2(1f, 0.94f);
+            _fleetSummaryText.rectTransform.offsetMin = new Vector2(14f, 4f);
+            _fleetSummaryText.rectTransform.offsetMax = new Vector2(-14f, -4f);
 
             Text incTitle = CreateText("IncentiveTitle", panel.transform, Vector2.zero, Vector2.zero,
-                15, TextAnchor.UpperLeft, new Color(1.0f, 0.80f, 0.25f), FontStyle.Bold);
-            incTitle.rectTransform.anchorMin = new Vector2(0f, 0.36f);
-            incTitle.rectTransform.anchorMax = new Vector2(1f, 0.42f);
+                14, TextAnchor.MiddleLeft, new Color(1.0f, 0.82f, 0.28f), FontStyle.Bold);
+            incTitle.rectTransform.anchorMin = new Vector2(0f, 0.375f);
+            incTitle.rectTransform.anchorMax = new Vector2(1f, 0.43f);
             incTitle.rectTransform.offsetMin = new Vector2(14f, 0f);
             incTitle.rectTransform.offsetMax = new Vector2(-14f, 0f);
             incTitle.text = "RECENT INCENTIVE EVENTS";
 
             _incentiveLogText = CreateText("IncentiveBody", panel.transform, Vector2.zero, Vector2.zero,
-                13, TextAnchor.UpperLeft, new Color(0.90f, 0.90f, 0.88f), FontStyle.Normal);
+                12, TextAnchor.UpperLeft, new Color(0.90f, 0.91f, 0.89f), FontStyle.Normal);
             _incentiveLogText.rectTransform.anchorMin = new Vector2(0f, 0.02f);
-            _incentiveLogText.rectTransform.anchorMax = new Vector2(1f, 0.36f);
+            _incentiveLogText.rectTransform.anchorMax = new Vector2(1f, 0.37f);
             _incentiveLogText.rectTransform.offsetMin = new Vector2(14f, 6f);
-            _incentiveLogText.rectTransform.offsetMax = new Vector2(-14f, -4f);
+            _incentiveLogText.rectTransform.offsetMax = new Vector2(-14f, -2f);
         }
 
         private void BuildRightZoneMatrix(Transform parent)
         {
-            GameObject panel = CreatePanel("RightZonePanel", parent, new Vector2(1f, 0.44f), new Vector2(1f, 0.92f),
-                new Vector2(-430f, 0f), new Vector2(-16f, -12f), new Color(0.06f, 0.08f, 0.13f, 0.82f));
+            GameObject panel = CreatePanel("RightZonePanel", parent, new Vector2(1f, 0.46f), new Vector2(1f, 0.935f),
+                new Vector2(-432f, 0f), new Vector2(-16f, 0f), new Color(0.05f, 0.08f, 0.13f, 0.84f));
 
             Text title = CreateText("ZoneTitle", panel.transform, Vector2.zero, Vector2.zero,
-                16, TextAnchor.MiddleLeft, new Color(0.40f, 0.85f, 1.0f), FontStyle.Bold);
+                15, TextAnchor.MiddleLeft, new Color(0.40f, 0.85f, 1.0f), FontStyle.Bold);
             title.rectTransform.anchorMin = new Vector2(0f, 0.90f);
             title.rectTransform.anchorMax = new Vector2(1f, 1f);
             title.rectTransform.offsetMin = new Vector2(14f, 0f);
@@ -159,10 +174,9 @@ namespace KakaoMobility.City
                 for (int c = 0; c < 3; c++)
                 {
                     int idx = r * 3 + c;
-                    int visualRowFromBottom = r;
                     float xMin = 0.03f + c * 0.315f;
                     float xMax = xMin + 0.305f;
-                    float yMin = 0.04f + visualRowFromBottom * 0.285f;
+                    float yMin = 0.04f + r * 0.285f;
                     float yMax = yMin + 0.27f;
 
                     var cellGo = new GameObject($"ZoneCell_{r}_{c}");
@@ -185,29 +199,104 @@ namespace KakaoMobility.City
             }
         }
 
+        private void BuildRightControlPanel(Transform parent)
+        {
+            GameObject panel = CreatePanel("RightControlPanel", parent, new Vector2(1f, 0.105f), new Vector2(1f, 0.445f),
+                new Vector2(-432f, 0f), new Vector2(-16f, 0f), new Color(0.05f, 0.08f, 0.13f, 0.86f));
+
+            Text title = CreateText("DemoCtrlTitle", panel.transform, Vector2.zero, Vector2.zero,
+                14, TextAnchor.MiddleLeft, new Color(0.40f, 0.85f, 1.0f), FontStyle.Bold);
+            title.rectTransform.anchorMin = new Vector2(0f, 0.88f);
+            title.rectTransform.anchorMax = new Vector2(1f, 0.99f);
+            title.rectTransform.offsetMin = new Vector2(14f, 0f);
+            title.rectTransform.offsetMax = new Vector2(-14f, 0f);
+            title.text = "POLICY & SCENARIO DEMO SWITCHER";
+
+            // Policy switcher row
+            _policyButtonBg.Clear();
+            _policyButtonBg["D_rl_value_dispatch"] = CreateButton("BtnPolicyD", panel.transform,
+                new Vector2(0.03f, 0.72f), new Vector2(0.34f, 0.86f),
+                "Policy D (RL v2)", 12, () => controller?.SelectPolicy("D_rl_value_dispatch")).bg;
+            _policyButtonBg["C_dynamic_incentive"] = CreateButton("BtnPolicyC", panel.transform,
+                new Vector2(0.35f, 0.72f), new Vector2(0.66f, 0.86f),
+                "Policy C (Incentive)", 12, () => controller?.SelectPolicy("C_dynamic_incentive")).bg;
+            _policyButtonBg["A_baseline"] = CreateButton("BtnPolicyA", panel.transform,
+                new Vector2(0.67f, 0.72f), new Vector2(0.97f, 0.86f),
+                "Policy A (Baseline)", 12, () => controller?.SelectPolicy("A_baseline")).bg;
+
+            // Scenario switcher row
+            _scenarioButtonBg.Clear();
+            _scenarioButtonBg["concentrated_demand"] = CreateButton("BtnScenConc", panel.transform,
+                new Vector2(0.03f, 0.55f), new Vector2(0.32f, 0.69f),
+                "Concentrated Peak", 11, () => controller?.SelectScenario("concentrated_demand")).bg;
+            _scenarioButtonBg["normal"] = CreateButton("BtnScenNorm", panel.transform,
+                new Vector2(0.33f, 0.55f), new Vector2(0.53f, 0.69f),
+                "Normal", 12, () => controller?.SelectScenario("normal")).bg;
+            _scenarioButtonBg["rain"] = CreateButton("BtnScenRain", panel.transform,
+                new Vector2(0.54f, 0.55f), new Vector2(0.74f, 0.69f),
+                "Rain", 12, () => controller?.SelectScenario("rain")).bg;
+            _scenarioButtonBg["obstacle"] = CreateButton("BtnScenObs", panel.transform,
+                new Vector2(0.75f, 0.55f), new Vector2(0.97f, 0.69f),
+                "Obstacle", 12, () => controller?.SelectScenario("obstacle")).bg;
+
+            // Camera view toggle row
+            _cameraButtonBg.Clear();
+            _cameraButtonBg[CameraViewMode.Overview] = CreateButton("BtnCamOverview", panel.transform,
+                new Vector2(0.03f, 0.38f), new Vector2(0.33f, 0.52f),
+                "Cam: Overview", 12, () => controller?.SetCameraMode(CameraViewMode.Overview)).bg;
+            _cameraButtonBg[CameraViewMode.FollowTaxi] = CreateButton("BtnCamFollow", panel.transform,
+                new Vector2(0.34f, 0.38f), new Vector2(0.66f, 0.52f),
+                "Cam: Follow Taxi", 12, () => controller?.SetCameraMode(CameraViewMode.FollowTaxi)).bg;
+            _cameraButtonBg[CameraViewMode.Street] = CreateButton("BtnCamStreet", panel.transform,
+                new Vector2(0.67f, 0.38f), new Vector2(0.97f, 0.52f),
+                "Cam: Street", 12, () => controller?.SetCameraMode(CameraViewMode.Street)).bg;
+
+            _catalogSummaryText = CreateText("CatalogSummary", panel.transform, Vector2.zero, Vector2.zero,
+                13, TextAnchor.UpperLeft, new Color(0.88f, 0.92f, 0.97f), FontStyle.Normal);
+            _catalogSummaryText.rectTransform.anchorMin = new Vector2(0.03f, 0.03f);
+            _catalogSummaryText.rectTransform.anchorMax = new Vector2(0.97f, 0.35f);
+            _catalogSummaryText.rectTransform.offsetMin = new Vector2(4f, 2f);
+            _catalogSummaryText.rectTransform.offsetMax = new Vector2(-4f, -2f);
+            _catalogSummaryText.text = "Catalog: standby";
+        }
+
         private void BuildBottomPlaybackBar(Transform parent)
         {
             GameObject bar = CreatePanel("BottomPlaybackBar", parent, new Vector2(0f, 0f), new Vector2(1f, 0f),
-                new Vector2(16f, 14f), new Vector2(-16f, 82f), new Color(0.06f, 0.08f, 0.13f, 0.88f));
+                new Vector2(16f, 14f), new Vector2(-16f, 84f), new Color(0.05f, 0.08f, 0.13f, 0.90f));
 
-            CreateButton("BtnPlayPause", bar.transform, new Vector2(0.01f, 0.16f), new Vector2(0.10f, 0.84f),
-                "Play / Pause", () => controller?.TogglePlayPause());
-            CreateButton("BtnPrev", bar.transform, new Vector2(0.11f, 0.16f), new Vector2(0.16f, 0.84f),
-                "< Prev", () => controller?.StepFrame(-1));
-            CreateButton("BtnNext", bar.transform, new Vector2(0.17f, 0.16f), new Vector2(0.22f, 0.84f),
-                "Next >", () => controller?.StepFrame(1));
-            CreateButton("BtnSpeed", bar.transform, new Vector2(0.23f, 0.16f), new Vector2(0.30f, 0.84f),
-                "Speed", () => controller?.CycleSpeed());
+            var playBtn = CreateButton("BtnPlayPause", bar.transform, new Vector2(0.01f, 0.16f), new Vector2(0.09f, 0.84f),
+                "Play / Pause", 13, () => controller?.TogglePlayPause());
+            _playPauseBtnText = playBtn.label;
+
+            CreateButton("BtnPrev", bar.transform, new Vector2(0.095f, 0.16f), new Vector2(0.145f, 0.84f),
+                "< Prev", 12, () => controller?.StepFrame(-1));
+            CreateButton("BtnNext", bar.transform, new Vector2(0.15f, 0.16f), new Vector2(0.20f, 0.84f),
+                "Next >", 12, () => controller?.StepFrame(1));
+
+            _speedButtonBg.Clear();
+            _speedButtonBg[1.0f] = CreateButton("BtnSpeed1x", bar.transform, new Vector2(0.21f, 0.16f), new Vector2(0.245f, 0.84f),
+                "1x", 12, () => controller?.SetPlaybackSpeed(1.0f)).bg;
+            _speedButtonBg[2.0f] = CreateButton("BtnSpeed2x", bar.transform, new Vector2(0.25f, 0.16f), new Vector2(0.285f, 0.84f),
+                "2x", 12, () => controller?.SetPlaybackSpeed(2.0f)).bg;
+            _speedButtonBg[5.0f] = CreateButton("BtnSpeed5x", bar.transform, new Vector2(0.29f, 0.16f), new Vector2(0.325f, 0.84f),
+                "5x", 12, () => controller?.SetPlaybackSpeed(5.0f)).bg;
+            _speedButtonBg[10.0f] = CreateButton("BtnSpeed10x", bar.transform, new Vector2(0.33f, 0.16f), new Vector2(0.368f, 0.84f),
+                "10x", 12, () => controller?.SetPlaybackSpeed(10.0f)).bg;
+
+            var camBtn = CreateButton("BtnCameraCycle", bar.transform, new Vector2(0.376f, 0.16f), new Vector2(0.476f, 0.84f),
+                "View: Overview", 12, () => controller?.CycleCameraMode());
+            _cameraCycleBtnText = camBtn.label;
 
             _playbackStatusText = CreateText("PlaybackStatus", bar.transform, Vector2.zero, Vector2.zero,
-                14, TextAnchor.MiddleLeft, Color.white, FontStyle.Bold);
-            _playbackStatusText.rectTransform.anchorMin = new Vector2(0.315f, 0.15f);
-            _playbackStatusText.rectTransform.anchorMax = new Vector2(0.55f, 0.85f);
+                13, TextAnchor.MiddleLeft, Color.white, FontStyle.Bold);
+            _playbackStatusText.rectTransform.anchorMin = new Vector2(0.486f, 0.15f);
+            _playbackStatusText.rectTransform.anchorMax = new Vector2(0.65f, 0.85f);
             _playbackStatusText.rectTransform.offsetMin = Vector2.zero;
             _playbackStatusText.rectTransform.offsetMax = Vector2.zero;
-            _playbackStatusText.text = "Frame 0 / 0 | 1.0x";
+            _playbackStatusText.text = "Frame 0/0 | 1.0x";
 
-            _timelineSlider = CreateSlider(bar.transform, new Vector2(0.56f, 0.25f), new Vector2(0.985f, 0.75f));
+            _timelineSlider = CreateSlider(bar.transform, new Vector2(0.66f, 0.25f), new Vector2(0.988f, 0.75f));
             _timelineSlider.onValueChanged.AddListener(v =>
             {
                 if (_suppressSliderCallback || controller == null) return;
@@ -243,6 +332,32 @@ namespace KakaoMobility.City
                 _incentiveLogText.text = "No incentive events yet at this timestamp.";
         }
 
+        public void RebuildIncentiveLogUpTo(List<ReplayFrame> frames, int frameIndex)
+        {
+            EnsureUiBuilt();
+            _recentIncentives.Clear();
+            if (frames == null || frames.Count == 0) return;
+
+            int end = Mathf.Clamp(frameIndex, 0, frames.Count - 1);
+            for (int i = end; i >= 0 && _recentIncentives.Count < 7; i--)
+            {
+                ReplayFrame f = frames[i];
+                for (int j = f.incentiveEvents.Count - 1; j >= 0 && _recentIncentives.Count < 7; j--)
+                {
+                    IncentiveReplayEvent ev = f.incentiveEvents[j];
+                    string entry = $"[t={f.tick}] {ev.vehicleId} -> {ev.targetZoneId} {ev.eventType} ({ev.amount:N0}, rem={ev.budgetRemaining:N0})";
+                    _recentIncentives.Add(entry);
+                }
+            }
+
+            if (_incentiveLogText != null)
+            {
+                _incentiveLogText.text = _recentIncentives.Count > 0
+                    ? string.Join("\n", _recentIncentives)
+                    : "No incentive events yet at this timestamp.";
+            }
+        }
+
         public void UpdateDisplay(
             ReplayHeader header,
             ReplayFrame frame,
@@ -258,16 +373,31 @@ namespace KakaoMobility.City
             if (header == null || frame == null) return;
 
             string modeTag = header.isTestFixture ? "TEST FIXTURE" : "ENGINE LOG";
+            string scenLabel = FormatScenarioLabel(controller != null ? controller.CurrentScenarioName : "");
+            string polLabel = FormatPolicyLabel(header.policyName);
             _headerText.text =
-                $"[{modeTag}] Run: {header.runId}  |  Policy: {header.policyName}  |  " +
-                $"KST: {frame.timestamp}  |  Tick: {frame.tick}";
+                $"[{modeTag}] {scenLabel} | {polLabel} | Run: {header.runId} | KST: {frame.timestamp} | Tick: {frame.tick}";
 
             UpdateFleetSummary(frame, scenePassengerPoolCount, sceneGeneralCount, sceneAutonomousCount);
             UpdateZoneMatrix(frame);
-            UpdateIncentiveFeed(frame);
+            UpdateButtonHighlights(header.policyName, speedMultiplier);
+            UpdateCatalogSummary();
+
+            if (_playPauseBtnText != null)
+                _playPauseBtnText.text = isPlaying ? "Pause" : "Play";
+
+            if (_cameraCycleBtnText != null && controller != null)
+            {
+                _cameraCycleBtnText.text = controller.CurrentCameraMode switch
+                {
+                    CameraViewMode.FollowTaxi => $"View: Follow",
+                    CameraViewMode.Street => "View: Street",
+                    _ => "View: Overview"
+                };
+            }
 
             _playbackStatusText.text =
-                $"{(isPlaying ? "PLAYING" : "PAUSED")}  |  Frame {frameIndex + 1}/{totalFrames}  |  {speedMultiplier:0.0}x";
+                $"{(isPlaying ? "PLAYING" : "PAUSED")} | {frameIndex + 1}/{totalFrames} | {speedMultiplier:0.#}x";
 
             if (_timelineSlider != null && totalFrames > 1)
             {
@@ -296,30 +426,32 @@ namespace KakaoMobility.City
                 }
             }
 
-            float avgWait = 0f;
-            int waitingOrAssigned = 0;
-            int onboard = 0;
+            int waiting = 0, assigned = 0, onboard = 0;
             foreach (PassengerReplayState p in frame.passengers)
             {
-                avgWait += p.waitS;
-                if (p.status == "waiting" || p.status == "assigned") waitingOrAssigned++;
+                if (p.status == "waiting") waiting++;
+                else if (p.status == "assigned") assigned++;
                 else if (p.status == "onboard") onboard++;
             }
-            if (frame.passengers.Count > 0) avgWait /= frame.passengers.Count;
 
+            ReplayStatsSnapshot stats = controller != null
+                ? controller.GetCurrentStats()
+                : default;
+
+            int taxiTotal = idle + toPickup + occupied + repo;
             var sb = new StringBuilder();
-            sb.AppendLine($"Taxis in Frame: {idle + toPickup + occupied + repo} (Idle:{idle} Pickup:{toPickup} Occ:{occupied} Repo:{repo})");
-            sb.AppendLine($"General Vehicles: {sceneGeneralCount} (4 types x 5) | AV Role: {sceneAutonomousCount}");
-            sb.AppendLine($"Visible Pax Pool: {frame.passengers.Count}/{Mathf.Max(frame.visiblePassengerPoolCount, scenePassengerPoolCount)}");
-            sb.AppendLine($"Active Pax: Wait/Asg={waitingOrAssigned}, Onboard={onboard}");
-            sb.AppendLine($"Total Queue Calls: {frame.totalWaitingCalls}");
-            sb.AppendLine($"Mean Sample Wait: {avgWait:F1}s");
-            sb.AppendLine($"Remaining Budget: {frame.remainingBudget:N0} pts");
+            sb.AppendLine($"Taxis: {taxiTotal} (Idle:{idle} Pickup:{toPickup} Occ:{occupied} Repo:{repo})");
+            sb.AppendLine($"Beacons: Green=Idle  Amber=Pickup  Blue=Occ  Magenta=Repo");
+            sb.AppendLine($"General Traffic: {sceneGeneralCount} | AV: {sceneAutonomousCount} | Pax Markers: {frame.passengers.Count}/{scenePassengerPoolCount}");
+            sb.AppendLine($"Active Calls: Wait={waiting}  Asg={assigned}  Onboard={onboard}  Queue={frame.totalWaitingCalls}");
+            sb.AppendLine($"Cumulative: Completed={stats.CompletedCalls}  Abandoned={stats.AbandonedCalls}");
+            sb.AppendLine($"Mean Wait (to date): {stats.MeanWaitS:F1}s");
+            sb.AppendLine($"Incentive Spent: {stats.IncentiveSpent:N0} pts | Rem: {frame.remainingBudget:N0} pts");
 
             if (frame.signals.Count > 0)
             {
                 SignalReplayState sig = frame.signals[0];
-                sb.AppendLine($"Sample Signal ({sig.signalId}): EW={sig.ewState.ToUpper()} NS={sig.nsState.ToUpper()} ({sig.remainingS}s)");
+                sb.AppendLine($"Signal ({sig.signalId}): EW={sig.ewState.ToUpper()} NS={sig.nsState.ToUpper()} ({sig.remainingS}s)");
             }
 
             _fleetSummaryText.text = sb.ToString();
@@ -329,9 +461,7 @@ namespace KakaoMobility.City
         {
             var map = new Dictionary<string, ZoneHudReplayState>(StringComparer.Ordinal);
             foreach (ZoneHudReplayState z in frame.zoneHud)
-            {
                 map[z.zoneId] = z;
-            }
 
             for (int i = 0; i < 9; i++)
             {
@@ -350,22 +480,78 @@ namespace KakaoMobility.City
             }
         }
 
-        private void UpdateIncentiveFeed(ReplayFrame frame)
+        private void UpdateButtonHighlights(string activePolicy, float activeSpeed)
         {
-            foreach (IncentiveReplayEvent ev in frame.incentiveEvents)
+            foreach (var kv in _policyButtonBg)
             {
-                string entry = $"[t={frame.tick}] {ev.vehicleId} -> {ev.targetZoneId} {ev.eventType} ({ev.amount:N0}, rem={ev.budgetRemaining:N0})";
-                if (_recentIncentives.Count == 0 || _recentIncentives[0] != entry)
-                {
-                    _recentIncentives.Insert(0, entry);
-                    if (_recentIncentives.Count > 6) _recentIncentives.RemoveAt(_recentIncentives.Count - 1);
-                }
+                bool active = string.Equals(kv.Key, activePolicy, StringComparison.Ordinal);
+                kv.Value.color = active
+                    ? (kv.Key == "D_rl_value_dispatch" ? BtnPolicyDActiveColor : BtnActiveColor)
+                    : BtnDefaultColor;
             }
 
-            _incentiveLogText.text = _recentIncentives.Count > 0
-                ? string.Join("\n", _recentIncentives)
-                : "No incentive events yet at this timestamp.";
+            string activeScenario = controller != null ? controller.CurrentScenarioName : string.Empty;
+            foreach (var kv in _scenarioButtonBg)
+            {
+                bool active = string.Equals(kv.Key, activeScenario, StringComparison.Ordinal);
+                kv.Value.color = active ? BtnActiveColor : BtnDefaultColor;
+            }
+
+            CameraViewMode camMode = controller != null ? controller.CurrentCameraMode : CameraViewMode.Overview;
+            foreach (var kv in _cameraButtonBg)
+            {
+                kv.Value.color = kv.Key == camMode ? BtnActiveColor : BtnDefaultColor;
+            }
+
+            foreach (var kv in _speedButtonBg)
+            {
+                kv.Value.color = Mathf.Approximately(kv.Key, activeSpeed) ? BtnActiveColor : BtnDefaultColor;
+            }
         }
+
+        private void UpdateCatalogSummary()
+        {
+            if (_catalogSummaryText == null || controller == null) return;
+            DemoCatalogEntry entry = controller.GetSelectedCatalogEntry();
+            string src = controller.Catalog != null ? controller.Catalog.dataSource : "direct_log";
+            string camInfo = controller.CurrentCameraMode == CameraViewMode.FollowTaxi
+                ? $"Follow ({controller.FollowedTaxiId})"
+                : controller.CurrentCameraMode.ToString();
+
+            if (entry != null)
+            {
+                _catalogSummaryText.text =
+                    $"Source: {src} | Taxis: {entry.numTaxis} | Duration: {entry.durationS}s | Cam: {camInfo}\n" +
+                    $"Run Summary -> Completed: {entry.completedCalls}/{entry.totalCalls} | Abandoned: {entry.abandonedCount}\n" +
+                    $"Mean Wait: {entry.meanWaitS:F1}s | Unserved: {entry.unservedRate * 100f:F1}% | Cost: {entry.incentiveCost:N0} pts";
+            }
+            else
+            {
+                _catalogSummaryText.text =
+                    $"Source: {src} | Cam: {camInfo}\n" +
+                    $"Catalog entries loaded: {controller.CatalogEntries.Count}";
+            }
+        }
+
+        private static string FormatPolicyLabel(string policy) => policy switch
+        {
+            "D_rl_value_dispatch" => "Policy D (RL v2)",
+            "C_dynamic_incentive" => "Policy C (Incentive)",
+            "A_baseline" => "Policy A (Baseline)",
+            "B_reposition_zero_bonus" => "Policy B (Zero-Bonus)",
+            _ => string.IsNullOrEmpty(policy) ? "Unknown Policy" : policy
+        };
+
+        private static string FormatScenarioLabel(string scenario) => scenario switch
+        {
+            "concentrated_demand" => "Concentrated Peak",
+            "normal" => "Normal",
+            "rain" => "Rain",
+            "obstacle" => "Obstacle",
+            "announced_event" => "Announced Event",
+            "unannounced_event" => "Unannounced Event",
+            _ => string.IsNullOrEmpty(scenario) ? "Demo" : scenario
+        };
 
         private GameObject CreatePanel(string name, Transform parent, Vector2 anchorMin, Vector2 anchorMax,
             Vector2 offsetMin, Vector2 offsetMax, Color bgColor)
@@ -403,8 +589,8 @@ namespace KakaoMobility.City
             return txt;
         }
 
-        private void CreateButton(string name, Transform parent, Vector2 anchorMin, Vector2 anchorMax,
-            string label, Action onClick)
+        private (Image bg, Text label) CreateButton(string name, Transform parent, Vector2 anchorMin, Vector2 anchorMax,
+            string label, int fontSize, Action onClick)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
@@ -414,11 +600,13 @@ namespace KakaoMobility.City
             rt.offsetMin = Vector2.zero;
             rt.offsetMax = Vector2.zero;
             var img = go.AddComponent<Image>();
-            img.color = new Color(0.18f, 0.34f, 0.56f, 0.95f);
+            img.color = BtnDefaultColor;
             var btn = go.AddComponent<Button>();
             btn.onClick.AddListener(() => onClick?.Invoke());
-            Text txt = CreateText("Label", go.transform, Vector2.zero, Vector2.zero, 13, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
+            Text txt = CreateText("Label", go.transform, new Vector2(3f, 2f), new Vector2(-3f, -2f),
+                fontSize, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
             txt.text = label;
+            return (img, txt);
         }
 
         private Slider CreateSlider(Transform parent, Vector2 anchorMin, Vector2 anchorMax)
@@ -431,7 +619,7 @@ namespace KakaoMobility.City
             rt.offsetMin = Vector2.zero;
             rt.offsetMax = Vector2.zero;
 
-            var bg = CreatePanel("Background", go.transform, new Vector2(0f, 0.35f), new Vector2(1f, 0.65f),
+            CreatePanel("Background", go.transform, new Vector2(0f, 0.35f), new Vector2(1f, 0.65f),
                 Vector2.zero, Vector2.zero, new Color(0.25f, 0.28f, 0.35f, 1f));
             var fillArea = CreatePanel("FillArea", go.transform, new Vector2(0f, 0.35f), new Vector2(1f, 0.65f),
                 Vector2.zero, Vector2.zero, Color.clear);
