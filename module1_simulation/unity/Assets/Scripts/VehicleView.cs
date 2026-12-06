@@ -77,8 +77,8 @@ namespace KakaoMobility.City
                 if (statusIndicatorRenderer != null)
                 {
                     statusIndicatorRenderer.enabled = true;
-                    statusIndicatorRenderer.transform.localPosition = new Vector3(0f, 2.55f, 0f);
-                    statusIndicatorRenderer.transform.localScale = new Vector3(1.45f, 1.0f, 1.45f);
+                    statusIndicatorRenderer.transform.localPosition = new Vector3(0f, 2.05f, 0f);
+                    statusIndicatorRenderer.transform.localScale = new Vector3(0.65f, 0.42f, 0.65f);
                 }
                 EnsureOverviewHalo(enabled: true);
             }
@@ -117,8 +117,8 @@ namespace KakaoMobility.City
             var haloGo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             haloGo.name = "OverviewHalo";
             haloGo.transform.SetParent(transform, false);
-            haloGo.transform.localPosition = new Vector3(0f, 2.48f, 0f);
-            haloGo.transform.localScale = new Vector3(2.85f, 0.05f, 2.85f);
+            haloGo.transform.localPosition = new Vector3(0f, 0.06f, 0f);
+            haloGo.transform.localScale = new Vector3(2.8f, 0.02f, 5.2f);
 
             Collider col = haloGo.GetComponent<Collider>();
             if (col != null)

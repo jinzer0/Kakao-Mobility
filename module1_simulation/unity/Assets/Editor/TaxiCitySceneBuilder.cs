@@ -411,7 +411,10 @@ namespace KakaoMobility.Editor
         private static void BuildPassengers(float roadY)
         {
             var paxRoot = new GameObject("Passengers");
-            Material bodyMat = GetOrCreateLitMaterial("PassengerBody_HDRP", new Color(0.95f, 0.77f, 0.06f), 0.3f, emissive: true);
+            Material jacketMat = GetOrCreateLitMaterial("PassengerBody_HDRP", new Color(0.95f, 0.77f, 0.06f), 0.35f, emissive: true);
+            Material skinMat = GetOrCreateLitMaterial("PassengerSkin_HDRP", new Color(0.94f, 0.76f, 0.62f), 0.25f, emissive: false);
+            Material pantsMat = GetOrCreateLitMaterial("PassengerPants_HDRP", new Color(0.16f, 0.22f, 0.34f), 0.20f, emissive: false);
+            Material hairMat = GetOrCreateLitMaterial("PassengerHair_HDRP", new Color(0.12f, 0.10f, 0.09f), 0.30f, emissive: false);
             Material haloMat = GetOrCreateLitMaterial("PassengerHalo_HDRP", new Color(1.0f, 0.85f, 0.2f), 0.2f, emissive: true);
 
             (string id, Vector3 pos)[] passengers =
@@ -427,34 +430,91 @@ namespace KakaoMobility.Editor
             {
                 var root = new GameObject(p.id);
                 root.transform.SetParent(paxRoot.transform, false);
-                root.transform.position = p.pos + new Vector3(0f, 0.95f, 0f);
+                root.transform.position = p.pos;
 
-                var capsule = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-                capsule.name = "CapsuleBody";
-                capsule.transform.SetParent(root.transform, false);
-                capsule.transform.localPosition = Vector3.zero;
-                capsule.transform.localScale = new Vector3(0.9f, 0.95f, 0.9f);
-                capsule.GetComponent<Renderer>().sharedMaterial = bodyMat;
+                var visual = new GameObject("HumanoidVisual");
+                visual.transform.SetParent(root.transform, false);
+                visual.transform.localPosition = Vector3.zero;
+                // Slightly stylized 1.25x human scale (~2.25m) for crisp legibility in both Overview & Street views
+                visual.transform.localScale = new Vector3(1.25f, 1.25f, 1.25f);
 
-                var halo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                halo.name = "StatusHalo";
-                halo.transform.SetParent(root.transform, false);
-                halo.transform.localPosition = new Vector3(0f, 1.35f, 0f);
-                halo.transform.localScale = new Vector3(0.45f, 0.45f, 0.45f);
-                halo.GetComponent<Renderer>().sharedMaterial = haloMat;
+                // Shoes / feet
+                CreateHumanoidPart("LeftFoot", PrimitiveType.Cube, visual.transform,
+                    new Vector3(-0.13f, 0.06f, 0.04f), new Vector3(0.16f, 0.12f, 0.26f), hairMat);
+                CreateHumanoidPart("RightFoot", PrimitiveType.Cube, visual.transform,
+                    new Vector3(0.13f, 0.06f, 0.04f), new Vector3(0.16f, 0.12f, 0.26f), hairMat);
+
+                // Legs / trousers
+                CreateHumanoidPart("LeftLeg", PrimitiveType.Capsule, visual.transform,
+                    new Vector3(-0.13f, 0.46f, 0f), new Vector3(0.19f, 0.38f, 0.19f), pantsMat);
+                CreateHumanoidPart("RightLeg", PrimitiveType.Capsule, visual.transform,
+                    new Vector3(0.13f, 0.46f, 0f), new Vector3(0.19f, 0.38f, 0.19f), pantsMat);
+
+                // Torso / jacket (status-colored)
+                Renderer torsoRend = CreateHumanoidPart("TorsoJacket", PrimitiveType.Capsule, visual.transform,
+                    new Vector3(0f, 1.12f, 0f), new Vector3(0.46f, 0.40f, 0.28f), jacketMat);
+
+                // Left arm (resting at side)
+                Renderer leftArmRend = CreateHumanoidPart("LeftArm", PrimitiveType.Capsule, visual.transform,
+                    new Vector3(-0.33f, 1.08f, 0f), new Vector3(0.14f, 0.32f, 0.14f), jacketMat);
+                leftArmRend.transform.localRotation = Quaternion.Euler(0f, 0f, 8f);
+
+                // Right arm pivot at shoulder (raises & waves when hailing a taxi)
+                var rightArmPivot = new GameObject("RightArmPivot");
+                rightArmPivot.transform.SetParent(visual.transform, false);
+                rightArmPivot.transform.localPosition = new Vector3(0.31f, 1.36f, 0f);
+                rightArmPivot.transform.localRotation = Quaternion.Euler(0f, 0f, 148f);
+                Renderer rightArmRend = CreateHumanoidPart("RightArm", PrimitiveType.Capsule, rightArmPivot.transform,
+                    new Vector3(0f, -0.26f, 0f), new Vector3(0.14f, 0.30f, 0.14f), jacketMat);
+                CreateHumanoidPart("RightHand", PrimitiveType.Sphere, rightArmPivot.transform,
+                    new Vector3(0f, -0.54f, 0f), new Vector3(0.13f, 0.13f, 0.13f), skinMat);
+
+                // Head & hair
+                CreateHumanoidPart("Head", PrimitiveType.Sphere, visual.transform,
+                    new Vector3(0f, 1.66f, 0f), new Vector3(0.34f, 0.38f, 0.34f), skinMat);
+                CreateHumanoidPart("HairCap", PrimitiveType.Sphere, visual.transform,
+                    new Vector3(0f, 1.74f, -0.02f), new Vector3(0.36f, 0.24f, 0.36f), hairMat);
+
+                // Compact status pin above head
+                Renderer haloRend = CreateHumanoidPart("StatusHalo", PrimitiveType.Sphere, root.transform,
+                    new Vector3(0f, 2.65f, 0f), new Vector3(0.42f, 0.42f, 0.42f), haloMat);
 
                 var tag = root.AddComponent<CityEntityTag>();
                 tag.entityId = p.id;
                 tag.role = EntityRole.Passenger;
-                tag.sourceAssetPath = "PrimitiveType.Capsule";
+                tag.sourceAssetPath = "ProceduralHumanoid.Passenger";
 
                 var pv = root.AddComponent<PassengerView>();
                 pv.passengerId = p.id;
                 pv.roadBaseY = roadY;
-                pv.bodyRenderer = capsule.GetComponent<Renderer>();
-                pv.haloRenderer = halo.GetComponent<Renderer>();
+                pv.humanoidVisualRoot = visual.transform;
+                pv.rightArmPivot = rightArmPivot.transform;
+                pv.bodyRenderer = torsoRend;
+                pv.statusTintRenderers = new[] { torsoRend, leftArmRend, rightArmRend };
+                pv.haloRenderer = haloRend;
                 pv.UpdateVisualColor();
             }
+        }
+
+        private static Renderer CreateHumanoidPart(
+            string name,
+            PrimitiveType primitiveType,
+            Transform parent,
+            Vector3 localPos,
+            Vector3 localScale,
+            Material mat)
+        {
+            var go = GameObject.CreatePrimitive(primitiveType);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localScale = localScale;
+            Collider col = go.GetComponent<Collider>();
+            if (col != null)
+                UnityEngine.Object.DestroyImmediate(col);
+            Renderer r = go.GetComponent<Renderer>();
+            r.sharedMaterial = mat;
+            return r;
         }
 
         private static void BuildObstacles(float roadY)
