@@ -14,19 +14,22 @@
      ```bash
      PYTHONPATH=. .venv/bin/python -m scripts.generate_unity_demo_replays --duration-s 300 --num-taxis 10 --seed 101
      ```
-   - **실제 NYC TLC 2025 30분 리플레이 (`tml-server` 생성 후 Mac으로 rsync)**:
+   - **실제 NYC TLC 2025 30분 리플레이 (GPU 서버 생성 후 로컬로 rsync — `.env` 설정 활용)**:
      ```bash
-     # tml-server에서 실행
-     cd /home/tmluser2/codes/Kakao-Mobility && PYTHONPATH=. .venv/bin/python -m scripts.generate_unity_demo_replays \
+     # 로컬 .env 로드 (cp .env.example .env 후 경로 기입)
+     source .env
+
+     # 원격 GPU 서버에서 실행
+     ssh "$GPU_SERVER_HOST" "cd \"$REMOTE_REPO_DIR\" && PYTHONPATH=. .venv/bin/python -m scripts.generate_unity_demo_replays \
        --checkpoint-dir outputs/nyc_real/full_train/checkpoints/gru_seed456 \
        --rl-checkpoint-dir outputs/nyc_real/rl_value_v2 \
        --nyc-data-dir outputs/nyc_real/full_data \
        --output-dir outputs/unity_demo_10taxis \
-       --num-taxis 10 --duration-s 1800 --seed 101
+       --num-taxis 10 --duration-s 1800 --seed 101"
 
-     # Mac에서 결과 동기화
-     rsync -avz tml-server:/home/tmluser2/codes/Kakao-Mobility/outputs/unity_demo_10taxis/ \
-       /Users/kjy/Desktop/Codes/university/university_26-2/Kakao-Mobility/outputs/unity_demo_10taxis/
+     # 로컬에서 결과 동기화
+     rsync -avz "$GPU_SERVER_HOST:$REMOTE_REPO_DIR/outputs/unity_demo_10taxis/" \
+       "$LOCAL_REPO_DIR/outputs/unity_demo_10taxis/"
      ```
 2. **Unity 열기 & Play**
    - Unity Hub에서 `module1_simulation/unity` 프로젝트를 Unity `6000.6.7f1`로 엽니다(열기 전 `Temp/UnityLockfile` 부재 확인, batchmode 작업과 동시 실행 금지).

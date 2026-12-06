@@ -40,8 +40,8 @@ common.replay JSONL 로그 → Mac Unity 6000.6.7f1 HDRP 재생 및 3×3 HUD 시
 | 구분 | 사양 및 환경 | 용도 |
 |---|---|---|
 | Mac 로컬 | Apple Silicon (arm64), 48 GiB RAM, Unity `6000.6.7f1` (HDRP `17.6.0`, Metal GPU), `.venv` | 개발, 정적 검사, 단위/통합 테스트, Unity 3D 검증 |
-| `tml-server` | Linux x86_64, 32 CPU cores, 91.9 GiB RAM, **NVIDIA GeForce RTX 5090** (32,607 MiB, `sm_120`, Driver `570.211.01`, CUDA `12.8`) | 18주 NYC TLC 수집/전처리, GPU 튜닝·다중 시드 학습, Policy D SMDP 학습(960 에피소드), 800회 병렬 A/B/C/D 정책 실험 |
-| 서버 전용 `.venv` | `/home/tmluser2/codes/Kakao-Mobility/.venv` (`Python 3.11.14`, `torch 2.11.0+cu128`, `pandas 2.3.3`, `pyarrow 20.0.0`, `numpy 2.4.6`, `pydantic 2.14.4`, `pygeohash 3.6.0`, `scipy 1.17.1`) | 기존 Conda `KJY` 환경 무수정 |
+| GPU 학습 서버 | Linux x86_64, 32 CPU cores, 91.9 GiB RAM, **NVIDIA GeForce RTX 5090** (32,607 MiB, `sm_120`, Driver `570.211.01`, CUDA `12.8`) | 18주 NYC TLC 수집/전처리, GPU 튜닝·다중 시드 학습, Policy D SMDP 학습(960 에피소드), 800회 병렬 A/B/C/D 정책 실험 |
+| 서버 전용 `.venv` | `<REMOTE_REPO_DIR>/.venv` (`Python 3.11.14`, `torch 2.11.0+cu128`, `pandas 2.3.3`, `pyarrow 20.0.0`, `numpy 2.4.6`, `pydantic 2.14.4`, `pygeohash 3.6.0`, `scipy 1.17.1`) | 프로젝트 독립 가상환경 사용 |
 
 - **산출물 이력**: 기존 합성 데이터 산출물(`outputs/server/`)은 제거하고 실제 NYC TLC 2025 산출물(`outputs/nyc_real/`: `full_data`, `full_prep`, `full_tune`, `full_train`, `cpu_predict`, `rl_value`, `rl_value_v2`, `experiments`, `experiments_abcd`, `experiments_abcd_v2`)로 구성하였다. Unity HDRP 독립 검증 이력(`REVIEW_SHA` `fee0a489`, V01–V16)은 `outputs/verification/`에 보존되어 있다.
 

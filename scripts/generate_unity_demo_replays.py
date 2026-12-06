@@ -1,7 +1,7 @@
 """Generate paired 10-taxi closed-loop replay logs and demo_catalog.json for Unity 3D Live Demo.
 
 Supports both:
-- Full real NYC TLC 2025 mode (on tml-server with --nyc-data-dir outputs/nyc_real/full_data)
+- Full real NYC TLC 2025 mode (with --nyc-data-dir outputs/nyc_real/full_data)
 - Clean synthetic demand fallback (on Mac when --nyc-data-dir is omitted)
 
 Never modifies checkpoints or module4_dispatch; strictly evaluates Policies D(v2), C, and A
@@ -98,7 +98,7 @@ def generate_demo_replays(
         if not (nyc_path / "calls.parquet").exists():
             raise FileNotFoundError(
                 f"NYC calls.parquet not found in '{nyc_path}'. "
-                "Omit --nyc-data-dir for synthetic smoke mode, or run on tml-server."
+                "Omit --nyc-data-dir for synthetic smoke mode, or download NYC data first."
             )
         nyc_ctx = _NYCRealTestContext(nyc_path, city_config_path)
 

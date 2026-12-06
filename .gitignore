@@ -25,12 +25,15 @@ build/
 # OS & editor & local orchestration artifacts
 .DS_Store
 .omx/
+.omo/
+/Library/
 .vscode/
 .idea/
 *.swp
 *.swo
 .env
 .env.*
+!.env.example
 
 # Unity generated caches and user settings (never track)
 module1_simulation/unity/Library/

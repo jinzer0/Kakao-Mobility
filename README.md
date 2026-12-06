@@ -54,7 +54,7 @@ pip install -e ".[dev]"
 - Python `3.10–3.12`, `pandas>=2.2,<3.0`, `pyarrow>=16.0,<21.0`, `torch>=2.3,<3.0`
 - Unity Editor: `6000.6.7f1` (HDRP `17.6.0`, uGUI `2.6.0`, Linear Color Space)
 
-### 3.2 Linux GPU 서버 (`tml-server`, RTX 5090 Blackwell CUDA 12.8)
+### 3.2 Linux GPU 서버 (RTX 5090 Blackwell CUDA 12.8; `.env`에 `GPU_SERVER_HOST` · `REMOTE_REPO_DIR` 설정)
 
 기존 Conda 환경(`KJY` 등)을 변경하지 않고 프로젝트 전용 `.venv`를 생성합니다:
 
