@@ -983,6 +983,7 @@ def collect_smdp_transitions(
         blocked_edges=blocked,
         value_network=value_network,
         exploration_epsilon=exploration_epsilon,
+        device=str(next(value_network.parameters()).device),
     )
     provider: ForecastProvider = forecast_provider or ScenarioForecastProvider(scenario)
     rng_ctx = KeyedRandomContext(master_seed=master_seed)

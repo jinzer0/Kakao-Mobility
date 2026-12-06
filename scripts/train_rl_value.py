@@ -16,9 +16,10 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from datetime import datetime, timedelta
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -31,7 +32,7 @@ from common.ids_time import parse_kst_timestamp
 from common.protocols import CallRecord, ForecastBatch, ForecastProvider
 from common.rng import KeyedRandomContext
 from common.spatial import CityConfig, compute_city_config_hash, load_city_config
-from common.storage import read_json, read_parquet, sha256_file
+from common.storage import read_json, read_parquet, sha256_file, write_json
 from module1_simulation.engine.vehicles import ObstacleSpec
 from module1_simulation.engine.world import TrafficWorld
 from module2_preprocessing.pipeline import PreprocessingState, build_inference_tensor
@@ -39,10 +40,12 @@ from module3_prediction.predict import CheckpointForecastProvider
 from module4_dispatch.policies import DispatchConfig, load_dispatch_config
 from module4_dispatch.rl_value import (
     RL_NUM_ZONE_FEATURES,
+    RL_ZONE_FEATURE_NAMES,
     ReplayBuffer,
     SMDPTransition,
     ZoneValueNetwork,
     collect_smdp_transitions,
+    load_value_checkpoint,
     save_value_checkpoint,
     smdp_td_update_epoch,
 )
@@ -63,6 +66,81 @@ DEFAULT_TRAIN_SEEDS: tuple[int, ...] = tuple(
 )
 DEFAULT_EVAL_SEEDS_FORBIDDEN: tuple[int, ...] = tuple(range(101, 111))
 DEFAULT_MAX_REPLAY_SIZE: int = 250_000
+UTC = timezone.utc
+D_POLICY_NAME = "D_rl_value_dispatch"
+D_V2_MODEL_VERSION = "rl_value_smdp_v2"
+NYC_SCENARIO_SLOTS: dict[ScenarioName, tuple[int, int]] = {
+    "normal": (13, 30),
+    "concentrated_demand": (18, 0),
+    "rain": (18, 0),
+    "announced_event": (8, 30),
+    "unannounced_event": (23, 0),
+    "obstacle": (17, 30),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _TrainInterval:
+    start: datetime
+    end: datetime
+
+    @classmethod
+    def from_metadata(
+        cls, start: str | datetime, end: str | datetime, metadata_path: Path
+    ) -> _TrainInterval:
+        lo = parse_kst_timestamp(start).astimezone(UTC)
+        hi = parse_kst_timestamp(end).astimezone(UTC)
+        if not lo < hi or lo.microsecond or hi.microsecond:
+            raise SchemaValidationError(
+                "Training interval requires train_start < train_end at whole seconds"
+            )
+        meta = read_json(metadata_path)
+        if meta.get("is_synthetic") is not False or not meta.get("source"):
+            raise SchemaValidationError(
+                "Explicit training interval requires real NYC source metadata"
+            )
+        data_lo = parse_kst_timestamp(str(meta["start_time"])).astimezone(UTC)
+        data_hi = parse_kst_timestamp(str(meta["end_time"])).astimezone(UTC)
+        if not data_lo <= lo < hi <= data_hi:
+            raise SchemaValidationError(
+                f"Training interval [{lo}, {hi}) is outside NYC dataset [{data_lo}, {data_hi})"
+            )
+        view_name = meta.get("view_name")
+        if view_name is not None and not str(view_name).startswith("train_"):
+            raise SchemaValidationError(f"Cannot train on NYC view {view_name!r}")
+        target_lo = parse_kst_timestamp(str(meta.get("target_start_time", data_lo)))
+        target_hi = parse_kst_timestamp(str(meta.get("target_end_time", data_hi)))
+        if not target_lo <= lo < hi <= target_hi:
+            raise SchemaValidationError("Training interval is outside the NYC view's target bounds")
+        return cls(lo, hi)
+
+    def latest_start(self, duration_s: int) -> datetime:
+        latest = self.end - timedelta(seconds=duration_s)
+        if duration_s <= 0 or latest < self.start:
+            raise SchemaValidationError(
+                f"Episode duration {duration_s}s does not fit "
+                f"training interval [{self.start}, {self.end})"
+            )
+        return latest
+
+
+@dataclass(frozen=True, slots=True)
+class _RolloutWindow:
+    scenario: ScenarioName
+    seed: int
+    fleet_size: int
+    start: str
+    end: str
+    call_count: int
+    forecast_device: str
+    value_device: str
+
+
+@dataclass(frozen=True, slots=True)
+class RolloutResult:
+    vehicle_transitions: list[SMDPTransition]
+    stats: dict[str, float]
+    window: _RolloutWindow | None = None
 
 
 class _CachedForecastProvider(ForecastProvider):
@@ -93,9 +171,16 @@ class _CachedForecastProvider(ForecastProvider):
 class _NYCTrainWindowContext:
     """Selects pre-test-split NYC TLC windows strictly disjoint from evaluation test split."""
 
-    def __init__(self, nyc_data_dir: Path, city_config_path: Path | str) -> None:
+    def __init__(
+        self,
+        nyc_data_dir: Path,
+        city_config_path: Path | str,
+        train_interval: _TrainInterval | None = None,
+    ) -> None:
         self.data_dir = nyc_data_dir
         self.city_config_path = city_config_path
+        self.train_interval = train_interval
+        self._explicit_starts: dict[tuple[ScenarioName, int], tuple[datetime, ...]] = {}
         self.meta = read_json(nyc_data_dir / "metadata.json")
         self.tz = ZoneInfo(str(self.meta.get("timezone", "America/New_York")))
         self.calls_df = read_parquet(nyc_data_dir / "calls.parquet")
@@ -104,11 +189,32 @@ class _NYCTrainWindowContext:
         self.traffic_df = read_parquet(nyc_data_dir / "traffic.parquet")
         bin_obs_path = nyc_data_dir / "bin_observations.parquet"
         self.bin_obs_df = read_parquet(bin_obs_path) if bin_obs_path.exists() else None
+        if train_interval is not None:
+            time_columns = (
+                (self.calls_df, ("requested_at",)),
+                (self.weather_df, ("valid_at", "available_at")),
+                (self.events_df, ("event_start", "event_end", "available_at")),
+                (self.traffic_df, ("timestamp", "available_at")),
+                (self.bin_obs_df, ("bin_start",)),
+            )
+            for frame, columns in time_columns:
+                if frame is not None:
+                    for column in columns:
+                        if column in frame:
+                            frame[column] = pd.to_datetime(
+                                frame[column], utc=True, format="ISO8601"
+                            ).dt.as_unit("ns")
+            if not self.events_df.empty:
+                # Retain events active at the origin without exposing pre-origin features.
+                self.events_df.loc[
+                    self.events_df["event_start"] < train_interval.start, "event_start"
+                ] = train_interval.start
+                self.events_df.loc[
+                    self.events_df["event_end"] > train_interval.end, "event_end"
+                ] = train_interval.end
 
         self.call_epochs = (
-            pd.to_datetime(self.calls_df["requested_at"], utc=True)
-            .dt.as_unit("ns")
-            .astype("int64")
+            pd.to_datetime(self.calls_df["requested_at"], utc=True).dt.as_unit("ns").astype("int64")
             // 1_000_000_000
         ).to_numpy()
         self.weather_epochs = (
@@ -183,10 +289,81 @@ class _NYCTrainWindowContext:
 
         obs_w = self.weather_df.loc[self.weather_df["record_type"] == "observed"].copy()
         w_ts = pd.to_datetime(obs_w["valid_at"], utc=True)
-        train_lo_utc = pd.Timestamp(self.train_earliest_dt).tz_convert("UTC")
-        test_utc = pd.Timestamp(self.test_start_dt).tz_convert("UTC")
-        rain_w = obs_w.loc[(w_ts >= train_lo_utc) & (w_ts < test_utc) & (obs_w["precip_mm"] > 0.0)]
+        rain_lo = train_interval.start if train_interval else self.train_earliest_dt
+        rain_hi = train_interval.end if train_interval else self.test_start_dt
+        rain_w = obs_w.loc[(w_ts >= rain_lo) & (w_ts < rain_hi) & (obs_w["precip_mm"] > 0.0)]
         self.rain_timestamps = [parse_kst_timestamp(str(t)) for t in rain_w["valid_at"].tolist()]
+
+    def _explicit_window_start(
+        self, scenario: ScenarioName, seed: int, duration_s: int, interval: _TrainInterval
+    ) -> datetime:
+        key = (scenario, duration_s)
+        if key not in self._explicit_starts:
+            latest = interval.latest_start(duration_s)
+            starts: list[datetime] = []
+            if scenario == "rain":
+                starts = sorted(
+                    {
+                        t.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+                        for t in self.rain_timestamps
+                    }
+                )
+                starts = [t for t in starts if interval.start <= t <= latest]
+            if not starts:
+                hour, minute = NYC_SCENARIO_SLOTS[scenario]
+                day = interval.start.astimezone(self.tz).date()
+                last_day = latest.astimezone(self.tz).date()
+                candidates: list[datetime] = []
+                while day <= last_day:
+                    slot = datetime(
+                        day.year, day.month, day.day, hour, minute, tzinfo=self.tz
+                    ).astimezone(UTC)
+                    if interval.start <= slot <= latest:
+                        candidates.append(slot)
+                        preferred = (
+                            day.weekday() in (4, 5)
+                            if scenario == "unannounced_event"
+                            else day.weekday() < 5
+                        )
+                        if preferred:
+                            starts.append(slot)
+                    day += timedelta(days=1)
+                # Short intervals may not intersect any scenario slot; latest still fits.
+                starts = starts or candidates or [latest]
+            self._explicit_starts[key] = tuple(starts)
+        options = self._explicit_starts[key]
+        return options[int(np.random.default_rng(seed).integers(len(options)))]
+
+    def _window_start(self, scenario: ScenarioName, seed: int, duration_s: int) -> datetime:
+        if self.train_interval is not None:
+            return self._explicit_window_start(scenario, seed, duration_s, self.train_interval)
+
+        # Preserve the legacy calendar and pre-test cutoffs when no interval is supplied.
+        if scenario == "rain" and self.rain_timestamps:
+            chosen = self.rain_timestamps[seed % len(self.rain_timestamps)].astimezone(self.tz)
+            win_start = chosen.replace(minute=0, second=0, microsecond=0)
+        else:
+            lo_local = self.train_earliest_dt.astimezone(self.tz)
+            hi_local = self.test_start_dt.astimezone(self.tz)
+            days: list[datetime] = []
+            cur = datetime(lo_local.year, lo_local.month, lo_local.day, tzinfo=self.tz)
+            while cur + timedelta(days=1) <= hi_local:
+                if cur >= lo_local:
+                    days.append(cur)
+                cur += timedelta(days=1)
+            days = days or [lo_local]
+            if scenario == "unannounced_event":
+                preferred = [d for d in days if d.weekday() in (4, 5)] or days
+            else:
+                preferred = [d for d in days if d.weekday() < 5] or days
+            chosen = preferred[seed % len(preferred)]
+            hour, minute = NYC_SCENARIO_SLOTS[scenario]
+            win_start = chosen.replace(hour=hour, minute=minute)
+        if win_start < self.start_dt:
+            win_start = self.start_dt
+        if win_start + timedelta(seconds=duration_s) > self.test_start_dt:
+            win_start = max(self.start_dt, self.test_start_dt - timedelta(seconds=duration_s))
+        return win_start
 
     def select_window_and_calls(
         self,
@@ -198,50 +375,14 @@ class _NYCTrainWindowContext:
         num_taxis: int,
         state: PreprocessingState,
     ) -> tuple[ScenarioSpec, list[CallRecord], Callable[[datetime, TrafficWorld], np.ndarray]]:
-        lo_local = self.train_earliest_dt.astimezone(self.tz)
-        hi_local = self.test_start_dt.astimezone(self.tz)
-
-        days: list[datetime] = []
-        cur = datetime(lo_local.year, lo_local.month, lo_local.day, tzinfo=self.tz)
-        while cur + timedelta(days=1) <= hi_local:
-            if cur >= lo_local:
-                days.append(cur)
-            cur += timedelta(days=1)
-        if not days:
-            days = [lo_local]
-
-        weekdays = [d for d in days if d.weekday() < 5] or days
-        weekends_nights = [d for d in days if d.weekday() in (4, 5)] or days
-
+        win_start = self._window_start(scenario_name, seed, duration_s)
         rain_mm = 0.0
         speed_scale = 1.0
         obstacles: tuple[ObstacleSpec, ...] = ()
-        if scenario_name == "normal":
-            chosen = weekdays[seed % len(weekdays)]
-            win_start = chosen.replace(hour=13, minute=30)
-        elif scenario_name == "concentrated_demand":
-            chosen = weekdays[seed % len(weekdays)]
-            win_start = chosen.replace(hour=18, minute=0)
-        elif scenario_name == "rain":
-            if self.rain_timestamps:
-                chosen_rain = self.rain_timestamps[seed % len(self.rain_timestamps)].astimezone(
-                    self.tz
-                )
-                win_start = chosen_rain.replace(minute=0, second=0, microsecond=0)
-            else:
-                chosen = weekdays[seed % len(weekdays)]
-                win_start = chosen.replace(hour=18, minute=0)
+        if scenario_name == "rain":
             rain_mm = 8.0
             speed_scale = 0.82
-        elif scenario_name == "announced_event":
-            chosen = weekdays[seed % len(weekdays)]
-            win_start = chosen.replace(hour=8, minute=30)
-        elif scenario_name == "unannounced_event":
-            chosen = weekends_nights[seed % len(weekends_nights)]
-            win_start = chosen.replace(hour=23, minute=0)
         elif scenario_name == "obstacle":
-            chosen = weekdays[seed % len(weekdays)]
-            win_start = chosen.replace(hour=17, minute=30)
             obstacles = (
                 ObstacleSpec(
                     obstacle_id="obs_01",
@@ -262,14 +403,6 @@ class _NYCTrainWindowContext:
                     blocks_lane=True,
                 ),
             )
-        else:
-            raise ValueError(f"Unknown scenario_name: {scenario_name!r}")
-
-        if win_start < self.start_dt:
-            win_start = self.start_dt
-        if win_start + timedelta(seconds=duration_s) > self.test_start_dt:
-            win_start = max(self.start_dt, self.test_start_dt - timedelta(seconds=duration_s))
-
         win_start_ep = int(win_start.timestamp())
         win_end_ep = win_start_ep + duration_s
         mask = (self.call_epochs >= win_start_ep) & (self.call_epochs < win_end_ep)
@@ -289,7 +422,11 @@ class _NYCTrainWindowContext:
             calls.append(
                 CallRecord(
                     call_id=str(row["call_id"]),
-                    requested_at=str(row["requested_at"]),
+                    requested_at=(
+                        row["requested_at"].isoformat()
+                        if self.train_interval is not None
+                        else str(row["requested_at"])
+                    ),
                     origin_x_m=float(row["origin_x_m"]),
                     origin_z_m=float(row["origin_z_m"]),
                     origin_lat=float(row["origin_lat"]),
@@ -313,6 +450,14 @@ class _NYCTrainWindowContext:
         hist_lo_ep = win_start_ep - 8 * 86400
         ext_lo_ep = win_start_ep - 9 * 86400
         ext_hi_ep = win_end_ep + 86400
+        event_mask = (self.event_ends >= ext_lo_ep) & (self.event_starts < ext_hi_ep)
+        if self.train_interval is not None:
+            train_lo = int(self.train_interval.start.timestamp())
+            train_hi = int(self.train_interval.end.timestamp())
+            hist_lo_ep = max(hist_lo_ep, train_lo)
+            ext_lo_ep = max(ext_lo_ep, train_lo)
+            ext_hi_ep = min(ext_hi_ep, train_hi)
+            event_mask = (self.event_ends > ext_lo_ep) & (self.event_starts < ext_hi_ep)
         hist_calls = self.calls_df.loc[
             (self.call_epochs >= hist_lo_ep) & (self.call_epochs < win_end_ep)
         ].copy()
@@ -331,11 +476,7 @@ class _NYCTrainWindowContext:
             else self.traffic_df
         )
         hist_events = (
-            self.events_df.loc[
-                (self.event_ends >= ext_lo_ep) & (self.event_starts < ext_hi_ep)
-            ].copy()
-            if len(self.event_starts) > 0
-            else self.events_df
+            self.events_df.loc[event_mask].copy() if len(self.event_starts) > 0 else self.events_df
         )
         hist_bin_obs = (
             self.bin_obs_df.loc[
@@ -389,6 +530,8 @@ def _init_train_worker(
     nyc_data_dir: str | None,
     nyc_demand_scale: float,
     device: str,
+    train_interval: _TrainInterval | None = None,
+    initial_dims: tuple[int, int] | None = None,
 ) -> None:
     torch.set_num_threads(1)
     city_cfg = load_city_config(city_config_path)
@@ -397,7 +540,7 @@ def _init_train_worker(
     demand_scale = float(nyc_demand_scale) if nyc_data_dir is not None else 1.0
     provider = RealModelGuardProvider(raw_provider, demand_scale=demand_scale)
     nyc_ctx = (
-        _NYCTrainWindowContext(Path(nyc_data_dir), city_config_path)
+        _NYCTrainWindowContext(Path(nyc_data_dir), city_config_path, train_interval)
         if nyc_data_dir is not None
         else None
     )
@@ -410,13 +553,15 @@ def _init_train_worker(
             "demand_scale": demand_scale,
             "nyc_ctx": nyc_ctx,
             "forecast_cache": {},
+            "device": device,
+            "initial_dims": initial_dims,
         }
     )
 
 
 def _run_rollout_task(
     task: tuple[ScenarioName, int, int, int, float, dict[str, Any]],
-) -> tuple[list[SMDPTransition], dict[str, float]]:
+) -> RolloutResult:
     scen_name, seed, num_taxis, duration_s, epsilon, state_dict = task
     state = _TRAIN_WORKER_STATE
     city_cfg: CityConfig = state["city_cfg"]
@@ -425,8 +570,12 @@ def _run_rollout_task(
     demand_scale: float = state["demand_scale"]
     nyc_ctx: _NYCTrainWindowContext | None = state["nyc_ctx"]
 
-    net = ZoneValueNetwork(input_dim=RL_NUM_ZONE_FEATURES, hidden_dim=64)
+    device: str = state["device"]
+    initial_dims: tuple[int, int] | None = state["initial_dims"]
+    input_dim, hidden_dim = initial_dims or (RL_NUM_ZONE_FEATURES, 64)
+    net = ZoneValueNetwork(input_dim=input_dim, hidden_dim=hidden_dim)
     net.load_state_dict(state_dict)
+    net.to(device)
     net.eval()
 
     if nyc_ctx is not None:
@@ -450,7 +599,7 @@ def _run_rollout_task(
         hist_builder = make_closed_loop_history_builder(spec, provider.state)
         wrapped_provider = provider
 
-    return collect_smdp_transitions(
+    vehicle_transitions, stats = collect_smdp_transitions(
         city_config=city_cfg,
         scenario=spec,
         master_seed=seed,
@@ -461,6 +610,20 @@ def _run_rollout_task(
         history_builder=hist_builder,
         exploration_epsilon=epsilon,
     )
+    window = None
+    if nyc_ctx is not None and nyc_ctx.train_interval is not None:
+        start = parse_kst_timestamp(spec.start_time).astimezone(UTC)
+        window = _RolloutWindow(
+            scenario=spec.name,
+            seed=seed,
+            fleet_size=spec.num_taxis,
+            start=start.isoformat(),
+            end=(start + timedelta(seconds=spec.duration_s)).isoformat(),
+            call_count=len(calls),
+            forecast_device=str(next(provider.inner.model.parameters()).device),
+            value_device=str(next(net.parameters()).device),
+        )
+    return RolloutResult(vehicle_transitions, stats, window)
 
 
 def _git_sha() -> str:
@@ -506,6 +669,49 @@ def _build_balanced_rollout_schedule(
     return combos
 
 
+def _is_scenario_name(name: str) -> TypeGuard[ScenarioName]:
+    return name in NYC_SCENARIO_SLOTS
+
+
+def _validated_scenarios(names: Sequence[str]) -> list[ScenarioName]:
+    result: list[ScenarioName] = []
+    for name in names:
+        if not _is_scenario_name(name):
+            raise SchemaValidationError(f"Unknown scenario_name: {name!r}")
+        result.append(name)
+    return result
+
+
+def _dataset_provenance(data_dir: Path) -> dict[str, str | dict[str, str]]:
+    """Hash the real NYC inputs, and check file hashes declared by the ingester."""
+    paths = [
+        "metadata.json",
+        "calls.parquet",
+        "weather.parquet",
+        "events.parquet",
+        "traffic.parquet",
+    ]
+    for optional in ("bin_observations.parquet", "run_manifest.json"):
+        if (data_dir / optional).exists():
+            paths.append(optional)
+    meta = read_json(data_dir / "metadata.json")
+    hashes = {name: sha256_file(data_dir / name) for name in paths}
+    for name, digest in hashes.items():
+        if name.endswith(".parquet"):
+            declared = meta.get("file_hashes", {}).get(Path(name).stem)
+            if declared is not None and declared != digest:
+                raise SchemaValidationError(f"NYC dataset file hash mismatch: {data_dir / name}")
+    return {
+        "path": str(data_dir.resolve()),
+        "source": str(meta["source"]),
+        "view_name": str(meta.get("view_name", "")),
+        "source_metadata_sha256": str(meta.get("source_provenance", {}).get("metadata_sha256", "")),
+        "dataset_start": parse_kst_timestamp(str(meta["start_time"])).astimezone(UTC).isoformat(),
+        "dataset_end": parse_kst_timestamp(str(meta["end_time"])).astimezone(UTC).isoformat(),
+        "sha256": hashes,
+    }
+
+
 def train_rl_value_network(
     *,
     checkpoint_dir: Path | str,
@@ -534,6 +740,10 @@ def train_rl_value_network(
     workers: int = 1,
     device: str = "cpu",
     seed: int = 2026,
+    train_start: str | datetime | None = None,
+    train_end: str | datetime | None = None,
+    init_checkpoint_dir: Path | str | None = None,
+    init_checkpoint_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Train ZoneValueNetwork with SMDP Semi-Gradient TD(0) and save checkpoint."""
     if train_seeds is not None:
@@ -548,21 +758,38 @@ def train_rl_value_network(
     forbidden_set = {int(s) for s in forbidden_eval_seeds}
     overlap = sorted(set(train_seed_list) & forbidden_set)
     if overlap:
-        raise SchemaValidationError(
-            f"Training seeds overlap forbidden evaluation seeds: {overlap}"
-        )
+        raise SchemaValidationError(f"Training seeds overlap forbidden evaluation seeds: {overlap}")
     if not train_seed_list:
         raise SchemaValidationError("train_seeds must be non-empty")
     if max_replay_size <= 0:
         raise SchemaValidationError(f"max_replay_size must be > 0, got {max_replay_size}")
+    if init_checkpoint_sha256 is not None and init_checkpoint_dir is None:
+        raise SchemaValidationError("--init-checkpoint-sha256 requires --init-checkpoint-dir")
+    if init_checkpoint_dir is not None:
+        if Path(init_checkpoint_dir).resolve() == Path(output_dir).resolve():
+            raise SchemaValidationError("Training output cannot overwrite the D v2 initialization")
+
+    if (train_start is None) != (train_end is None):
+        raise SchemaValidationError("Provide both train_start and train_end")
+    train_interval = None
+    if train_start is not None and train_end is not None:
+        if nyc_data_dir is None:
+            raise SchemaValidationError("Explicit training interval requires --nyc-data-dir")
+        if min(iterations, episodes_per_iter, epochs_per_iter, workers) <= 0:
+            raise SchemaValidationError(
+                "Explicit training requires positive iterations, episodes, epochs and workers"
+            )
+        train_interval = _TrainInterval.from_metadata(
+            train_start, train_end, Path(nyc_data_dir) / "metadata.json"
+        )
 
     city_cfg = load_city_config(city_config_path)
     city_hash = compute_city_config_hash(city_cfg)
     disp_cfg = load_dispatch_config(dispatch_config_path)
     sim_duration = int(duration_s if duration_s is not None else disp_cfg.experiment.duration_s)
-    scen_list: list[ScenarioName] = list(
-        scenarios or disp_cfg.experiment.scenarios  # type: ignore[arg-type]
-    )
+    if train_interval is not None:
+        train_interval.latest_start(sim_duration)
+    scen_list = _validated_scenarios(scenarios or disp_cfg.experiment.scenarios)
     if fleet_sizes is not None:
         fleet_list = [int(n) for n in fleet_sizes]
     elif nyc_data_dir is not None:
@@ -570,15 +797,64 @@ def train_rl_value_network(
     else:
         fleet_list = [3, 5]
 
+    torch_device = torch.device(device)
+    extended_run = train_interval is not None or init_checkpoint_dir is not None
+    if train_interval is not None and torch_device.type == "cuda" and not torch.cuda.is_available():
+        raise SchemaValidationError("CUDA requested for explicit training but CUDA is unavailable")
+    data_source = "nyc_tlc_yellow_2025" if nyc_data_dir is not None else "synthetic"
+    dataset_provenance = None
+    if nyc_data_dir is not None:
+        data_dir = Path(nyc_data_dir)
+        if train_interval is not None:
+            dataset_provenance = _dataset_provenance(data_dir)
+            data_source = str(dataset_provenance["source"])
+            if not scen_list or not fleet_list or min(fleet_list) <= 0:
+                raise SchemaValidationError(
+                    "Explicit training requires scenarios and positive fleet sizes"
+                )
     raw_provider = CheckpointForecastProvider.from_checkpoint_dir(checkpoint_dir, device="cpu")
     model_version = raw_provider.model_version
     data_version = raw_provider.data_version
+    del raw_provider
 
     torch.manual_seed(seed)
     np_rng = np.random.default_rng(seed)
-    torch_device = torch.device(device)
 
-    online_net = ZoneValueNetwork(input_dim=RL_NUM_ZONE_FEATURES, hidden_dim=64).to(torch_device)
+    policy_version = D_V2_MODEL_VERSION
+    initial_dims = None
+    initialization = {"mode": "random"}
+    if init_checkpoint_dir is None:
+        online_net = ZoneValueNetwork(input_dim=RL_NUM_ZONE_FEATURES, hidden_dim=64).to(
+            torch_device
+        )
+    else:
+        init_dir = Path(init_checkpoint_dir).resolve()
+        weights_sha = sha256_file(init_dir / "value_net.pt")
+        if init_checkpoint_sha256 is not None and weights_sha != init_checkpoint_sha256:
+            raise SchemaValidationError(f"D v2 initialization weights hash mismatch: {init_dir}")
+        online_net, init_meta = load_value_checkpoint(
+            init_dir, expected_city_config_hash=city_hash, device=device
+        )
+        if (
+            init_meta.get("policy_name", D_POLICY_NAME) != D_POLICY_NAME
+            or init_meta.get("model_version") != D_V2_MODEL_VERSION
+            or init_meta.get("feature_names") != list(RL_ZONE_FEATURE_NAMES)
+            or online_net.input_dim != len(RL_ZONE_FEATURE_NAMES)
+        ):
+            raise SchemaValidationError(
+                f"Expected a compatible Policy D v2 initialization: {init_dir}"
+            )
+        initial_dims = (online_net.input_dim, online_net.hidden_dim)
+        online_net.train()
+        initialization = {
+            "mode": "warm_start_weights_only",
+            "checkpoint_dir": str(init_dir),
+            "value_net_sha256": weights_sha,
+            "value_meta_sha256": sha256_file(init_dir / "value_meta.json"),
+            "model_version": D_V2_MODEL_VERSION,
+        }
+        policy_version = "rl_value_smdp_v2.1"
+    actual_device = str(next(online_net.parameters()).device)
     target_net = copy.deepcopy(online_net).to(torch_device)
     target_net.eval()
     optimizer = torch.optim.AdamW(online_net.parameters(), lr=lr, weight_decay=1e-4)
@@ -593,6 +869,17 @@ def train_rl_value_network(
         np_rng=np_rng,
     )
 
+    rollout_windows: list[_RolloutWindow] = []
+    worker_args = (
+        str(checkpoint_dir),
+        str(city_config_path),
+        str(dispatch_config_path),
+        str(nyc_data_dir) if nyc_data_dir is not None else None,
+        float(nyc_demand_scale),
+        device if extended_run else "cpu",
+        train_interval,
+        initial_dims,
+    )
     pool: ProcessPoolExecutor | None = None
     if workers > 1:
         mp_ctx = multiprocessing.get_context("spawn")
@@ -600,24 +887,10 @@ def train_rl_value_network(
             max_workers=workers,
             mp_context=mp_ctx,
             initializer=_init_train_worker,
-            initargs=(
-                str(checkpoint_dir),
-                str(city_config_path),
-                str(dispatch_config_path),
-                str(nyc_data_dir) if nyc_data_dir is not None else None,
-                float(nyc_demand_scale),
-                "cpu",
-            ),
+            initargs=worker_args,
         )
     else:
-        _init_train_worker(
-            str(checkpoint_dir),
-            str(city_config_path),
-            str(dispatch_config_path),
-            str(nyc_data_dir) if nyc_data_dir is not None else None,
-            float(nyc_demand_scale),
-            "cpu",
-        )
+        _init_train_worker(*worker_args)
 
     combo_cursor = 0
     try:
@@ -641,10 +914,25 @@ def train_rl_value_network(
 
             iter_transitions = 0
             iter_completed = 0.0
-            for trans, stats in results:
-                replay.extend(trans)
-                iter_transitions += len(trans)
-                iter_completed += stats["completed_calls"]
+            for result in results:
+                if train_interval is not None:
+                    if result.window is None:
+                        raise SchemaValidationError(
+                            "Explicit rollout did not provide window evidence"
+                        )
+                    if (
+                        result.window.forecast_device != actual_device
+                        or result.window.value_device != actual_device
+                    ):
+                        raise SchemaValidationError(
+                            f"Rollout model devices differ from learner device {actual_device}"
+                        )
+                    rollout_windows.append(result.window)
+                replay.extend(result.vehicle_transitions)
+                iter_transitions += len(result.vehicle_transitions)
+                iter_completed += result.stats["completed_calls"]
+            if extended_run and not iter_transitions:
+                raise SchemaValidationError("Policy D collected no training transitions")
 
             epoch_losses: list[float] = []
             for _ in range(epochs_per_iter):
@@ -686,6 +974,44 @@ def train_rl_value_network(
             pool.shutdown(wait=True)
 
     out_root = Path(output_dir)
+    total_transitions = sum(entry["collected_transitions"] for entry in history)
+    window_path = None
+    window_sha = None
+    run_provenance: dict[str, Any] = {}
+    if extended_run:
+        forecast_dir = Path(checkpoint_dir)
+        run_provenance = {
+            "policy_name": D_POLICY_NAME,
+            "total_collected_transitions": total_transitions,
+            "initialization": initialization,
+            "device_requested": device,
+            "device_used": actual_device,
+            "forecast_data_version": data_version,
+            "forecast_checkpoint_sha256": sha256_file(forecast_dir / "checkpoint.pt"),
+            "forecast_preprocessing_sha256": sha256_file(forecast_dir / "preprocessing_state.json"),
+            "dispatch_config_sha256": sha256_file(dispatch_config_path),
+            "trainer_sha256": sha256_file(Path(__file__)),
+        }
+    if train_interval is not None:
+        window_path = write_json(
+            out_root / "train_windows.json",
+            {
+                "train_start": train_interval.start.isoformat(),
+                "train_end": train_interval.end.isoformat(),
+                "episode_count": len(rollout_windows),
+                "episodes": [asdict(window) for window in rollout_windows],
+            },
+        )
+        window_sha = sha256_file(window_path)
+        run_provenance.update(
+            {
+                "train_start": train_interval.start.isoformat(),
+                "train_end": train_interval.end.isoformat(),
+                "dataset_manifest": dataset_provenance,
+                "train_windows_sha256": window_sha,
+                "episodes_collected": len(rollout_windows),
+            }
+        )
     hyperparams = {
         "iterations": iterations,
         "episodes_per_iter": episodes_per_iter,
@@ -711,14 +1037,15 @@ def train_rl_value_network(
         hyperparams=hyperparams,
         training_loss_history=history,
         rl_config=disp_cfg.rl_value,
-        model_version="rl_value_smdp_v2",
+        model_version=policy_version,
         extra_meta={
             "forecast_checkpoint_dir": str(checkpoint_dir),
             "forecast_model_version": model_version,
             "nyc_data_dir": str(nyc_data_dir) if nyc_data_dir is not None else None,
             "forbidden_eval_seeds": sorted(forbidden_set),
             "total_replay_transitions": len(replay),
-            "data_source": "nyc_tlc_yellow_2025" if nyc_data_dir is not None else "synthetic",
+            "data_source": data_source,
+            **run_provenance,
         },
     )
 
@@ -730,9 +1057,9 @@ def train_rl_value_network(
         feature_schema_hash=FEATURE_SCHEMA_HASH,
         git_sha=_git_sha(),
         master_seed=seed,
-        policy_name="D_rl_value_dispatch",
-        data_version=data_version,
-        model_version=f"{model_version}+rl_value_smdp_v2",
+        policy_name=D_POLICY_NAME,
+        data_version=data_source if train_interval is not None else data_version,
+        model_version=f"{model_version}+{policy_version}",
         environment={
             "python": platform.python_version(),
             "platform": platform.platform(),
@@ -748,13 +1075,25 @@ def train_rl_value_network(
             "value_meta": sha256_file(meta_path),
         },
     )
+    if run_provenance:
+        manifest.environment.update(
+            {
+                "device_used": actual_device,
+                "torch": str(torch.__version__),
+                "cuda": str(torch.version.cuda),
+            }
+        )
+    if window_path is not None and window_sha is not None:
+        manifest.artifacts["train_windows"] = str(window_path)
+        manifest.artifact_hashes["train_windows"] = window_sha
     write_run_manifest(out_root, manifest)
 
     return {
         "value_net": str(net_path),
         "value_meta": str(meta_path),
         "history": history,
-        "total_transitions": len(replay),
+        "total_transitions": total_transitions if extended_run else len(replay),
+        **({"train_windows": str(window_path)} if window_path is not None else {}),
     }
 
 
@@ -763,10 +1102,19 @@ def main(argv: list[str] | None = None) -> int:
         description="Train Policy D ZoneValueNetwork via SMDP semi-gradient TD(0)."
     )
     parser.add_argument("--checkpoint-dir", required=True)
+    parser.add_argument("--policy", choices=("D",), default="D")
+    parser.add_argument("--init-checkpoint-dir", help="Warm-start policy D from D v2 weights")
+    parser.add_argument("--init-checkpoint-sha256", help="Expected SHA-256 of initial value_net.pt")
     parser.add_argument("--output-dir", default="outputs/nyc_real/rl_value")
     parser.add_argument("--city-config", default="configs/city.yaml")
     parser.add_argument("--dispatch-config", default="configs/dispatch.yaml")
     parser.add_argument("--nyc-data-dir", default=None)
+    parser.add_argument(
+        "--train-start", help="Inclusive ISO-8601 NYC training cutoff (offset required)"
+    )
+    parser.add_argument(
+        "--train-end", help="Exclusive ISO-8601 NYC training cutoff (offset required)"
+    )
     parser.add_argument("--nyc-demand-scale", type=float, default=0.08)
     parser.add_argument("--scenarios", nargs="+", default=None)
     parser.add_argument("--train-seeds", nargs="+", type=int, default=None)
@@ -815,6 +1163,10 @@ def main(argv: list[str] | None = None) -> int:
         workers=args.workers,
         device=args.device,
         seed=args.seed,
+        train_start=args.train_start,
+        train_end=args.train_end,
+        init_checkpoint_dir=args.init_checkpoint_dir,
+        init_checkpoint_sha256=args.init_checkpoint_sha256,
     )
     print(
         f"Saved RL value checkpoint to {result['value_net']} "
