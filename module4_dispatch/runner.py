@@ -309,6 +309,7 @@ def run_closed_loop(
     history_builder: Any | None = None,
     rl_checkpoint_dir: Path | str | None = None,
     value_network: Any | None = None,
+    device: str = "cpu",
 ) -> SimulationRunResult:
     """Run a full closed-loop TrafficWorld + ForecastProvider + DispatchPolicy simulation.
 
@@ -358,6 +359,7 @@ def run_closed_loop(
         blocked_edges=blocked,
         rl_checkpoint_dir=rl_checkpoint_dir,
         value_network=value_network,
+        device=device,
     )
     provider: ForecastProvider = forecast_provider or ScenarioForecastProvider(scenario)
     rng_ctx = KeyedRandomContext(master_seed=master_seed)

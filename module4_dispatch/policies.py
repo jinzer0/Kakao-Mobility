@@ -393,6 +393,7 @@ def build_policy(
     blocked_edges: set[str] | None = None,
     rl_checkpoint_dir: Path | str | None = None,
     value_network: ZoneValueNetwork | None = None,
+    device: str = "cpu",
 ) -> (
     BaselineDispatchPolicy
     | PredictiveRepositionZeroBonusPolicy
@@ -415,5 +416,6 @@ def build_policy(
             blocked_edges=blocked_edges,
             value_network=value_network,
             rl_checkpoint_dir=rl_checkpoint_dir,
+            device=device,
         )
     raise ValueError(f"Unknown policy_name: {policy_name!r}")
