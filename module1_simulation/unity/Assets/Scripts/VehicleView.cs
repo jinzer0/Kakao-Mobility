@@ -29,7 +29,6 @@ namespace KakaoMobility.City
         private Renderer _overviewHaloRenderer;
         private Vector3 _targetPosition;
         private Quaternion _targetRotation;
-        private bool _hasTarget;
         private readonly List<Vector3> _trailPoints = new();
         private const int MaxTrailPoints = 40;
 
@@ -152,7 +151,6 @@ namespace KakaoMobility.City
 
             _targetPosition = new Vector3(state.xM, roadBaseY + state.yM, state.zM);
             _targetRotation = Quaternion.Euler(0f, state.yawDeg, 0f);
-            _hasTarget = true;
 
             if (immediate)
             {
@@ -198,10 +196,9 @@ namespace KakaoMobility.City
             UpdateStatusColor();
         }
 
-        private void Update()
+        public void StopWheelAnimation()
         {
-            if (!Application.isPlaying || !_hasTarget) return;
-            UpdateWheelAnimation(Time.deltaTime);
+            UpdateWheelAnimation(0f);
         }
 
         private void UpdateWheelAnimation(float dt)
@@ -212,7 +209,7 @@ namespace KakaoMobility.City
 
             if (_animators != null)
             {
-                float animSpeed = spinDps > 0.01f ? Mathf.Clamp(spinDps / 360f, 0.1f, 4f) : 0f;
+                float animSpeed = (dt > 0f && spinDps > 0.01f) ? Mathf.Clamp(spinDps / 360f, 0.1f, 4f) : 0f;
                 foreach (Animator anim in _animators)
                 {
                     if (anim != null) anim.speed = animSpeed;

@@ -134,6 +134,9 @@ namespace KakaoMobility.City
             {
                 CurrentSimTick = maxTick;
                 IsPlaying = false;
+                ApplyInterpolatedAtTick(CurrentSimTick);
+                StopAllVehicleWheelAnimations();
+                return;
             }
             if (CurrentSimTick < minTick) CurrentSimTick = minTick;
 
@@ -302,14 +305,13 @@ namespace KakaoMobility.City
 
         public void RegisterSceneEntities()
         {
-            CleanupRuntimeSpawnedObjects();
+            HashSet<GameObject> doomed = CleanupRuntimeSpawnedObjects();
 
             _vehicleMap.Clear();
             _taxiIdsInLog.Clear();
             _fixedPassengerMap.Clear();
             _passengerPool.Clear();
             _signalMap.Clear();
-            _standbyPassengerPositions.Clear();
             _taxiTemplateView = null;
             _passengerTemplateView = null;
             _sceneGeneralCount = 0;
@@ -318,12 +320,14 @@ namespace KakaoMobility.City
 
             foreach (CityEntityTag tag in FindObjectsByType<CityEntityTag>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
+                if (IsInDoomedHierarchy(tag, doomed)) continue;
                 if (tag.role == EntityRole.GeneralVehicle) _sceneGeneralCount++;
                 else if (tag.role == EntityRole.AutonomousVehicle) _sceneAutonomousCount++;
             }
 
             foreach (VehicleView vv in FindObjectsByType<VehicleView>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
+                if (IsInDoomedHierarchy(vv, doomed)) continue;
                 if (string.IsNullOrEmpty(vv.vehicleId)) continue;
                 _vehicleMap[vv.vehicleId] = vv;
                 vv.roadBaseY = roadBaseY;
@@ -339,53 +343,83 @@ namespace KakaoMobility.City
 
             foreach (PassengerView pv in FindObjectsByType<PassengerView>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
+                if (IsInDoomedHierarchy(pv, doomed)) continue;
+                CityEntityTag paxTag = pv.GetComponent<CityEntityTag>();
+                if (paxTag != null && !string.IsNullOrEmpty(paxTag.entityId))
+                    pv.passengerId = paxTag.entityId;
                 if (!string.IsNullOrEmpty(pv.passengerId))
                     _fixedPassengerMap[pv.passengerId] = pv;
                 _passengerPool.Add(pv);
             }
             _passengerPool.Sort((a, b) => string.CompareOrdinal(a.passengerId, b.passengerId));
+            bool captureStandbyPositions = _standbyPassengerPositions.Count == 0;
             foreach (PassengerView pv in _passengerPool)
             {
-                _standbyPassengerPositions.Add(pv.transform.position);
+                if (captureStandbyPositions)
+                    _standbyPassengerPositions.Add(pv.transform.position);
                 if (_passengerTemplateView == null)
                     _passengerTemplateView = pv;
             }
 
             foreach (SignalView sv in FindObjectsByType<SignalView>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
+                if (IsInDoomedHierarchy(sv, doomed)) continue;
                 if (!string.IsNullOrEmpty(sv.signalId))
                     _signalMap[sv.signalId] = sv;
             }
         }
 
-        private void CleanupRuntimeSpawnedObjects()
+        private HashSet<GameObject> CleanupRuntimeSpawnedObjects()
         {
+            var doomed = new HashSet<GameObject>();
+
             for (int i = 0; i < _runtimeSpawnedObjects.Count; i++)
             {
-                GameObject go = _runtimeSpawnedObjects[i];
-                if (go == null) continue;
-                if (Application.isPlaying) Destroy(go);
-                else DestroyImmediate(go);
+                ScheduleDestroy(_runtimeSpawnedObjects[i], doomed);
             }
             _runtimeSpawnedObjects.Clear();
 
             // Also clean any leftover runtime clones by naming convention if re-initialized
             foreach (VehicleView vv in FindObjectsByType<VehicleView>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
+                if (doomed.Contains(vv.gameObject)) continue;
                 if (vv.GetComponent<CityEntityTag>() == null && vv.name.StartsWith("taxi_", StringComparison.Ordinal))
                 {
-                    if (Application.isPlaying) Destroy(vv.gameObject);
-                    else DestroyImmediate(vv.gameObject);
+                    ScheduleDestroy(vv.gameObject, doomed);
                 }
             }
             foreach (PassengerView pv in FindObjectsByType<PassengerView>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
+                if (doomed.Contains(pv.gameObject)) continue;
                 if (pv.GetComponent<CityEntityTag>() == null && pv.name.StartsWith("pax_dyn_", StringComparison.Ordinal))
                 {
-                    if (Application.isPlaying) Destroy(pv.gameObject);
-                    else DestroyImmediate(pv.gameObject);
+                    ScheduleDestroy(pv.gameObject, doomed);
                 }
             }
+
+            return doomed;
+        }
+
+        private static void ScheduleDestroy(GameObject go, HashSet<GameObject> doomed)
+        {
+            if (go == null) return;
+            doomed.Add(go);
+            go.SetActive(false);
+            if (Application.isPlaying) Destroy(go);
+            else DestroyImmediate(go);
+        }
+
+        private static bool IsInDoomedHierarchy(Component comp, HashSet<GameObject> doomed)
+        {
+            if (comp == null) return true;
+            if (doomed == null || doomed.Count == 0) return false;
+            Transform t = comp.transform;
+            while (t != null)
+            {
+                if (doomed.Contains(t.gameObject)) return true;
+                t = t.parent;
+            }
+            return false;
         }
 
         public bool LoadReplayFile(string path)
@@ -780,7 +814,12 @@ namespace KakaoMobility.City
         {
             if (LoadedLog == null || LoadedLog.Frames.Count == 0) return;
             IsPlaying = !IsPlaying;
-            if (IsPlaying && CurrentFrameIndex >= LoadedLog.Frames.Count - 1)
+            if (!IsPlaying)
+            {
+                StopAllVehicleWheelAnimations();
+                UpdateHud(LoadedLog.Frames[CurrentFrameIndex]);
+            }
+            else if (CurrentFrameIndex >= LoadedLog.Frames.Count - 1)
             {
                 CurrentSimTick = LoadedLog.Frames[0].tick;
                 ApplyFrameImmediate(0);
@@ -788,6 +827,14 @@ namespace KakaoMobility.City
             else
             {
                 UpdateHud(LoadedLog.Frames[CurrentFrameIndex]);
+            }
+        }
+
+        private void StopAllVehicleWheelAnimations()
+        {
+            foreach (VehicleView vv in _vehicleMap.Values)
+            {
+                if (vv != null) vv.StopWheelAnimation();
             }
         }
 

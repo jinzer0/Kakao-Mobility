@@ -112,7 +112,8 @@ namespace KakaoMobility.City
 
         private void BuildErrorBanner(Transform parent)
         {
-            _errorBanner = CreatePanel("ErrorBanner", parent, new Vector2(0.18f, 0.85f), new Vector2(0.82f, 0.93f),
+            // Keep cleanly between LeftFleetPanel (396px = 0.206) and RightZonePanel (1488px = 0.775) and below TopHeaderBar
+            _errorBanner = CreatePanel("ErrorBanner", parent, new Vector2(0.216f, 0.855f), new Vector2(0.764f, 0.935f),
                 Vector2.zero, Vector2.zero, new Color(0.75f, 0.12f, 0.12f, 0.95f));
             _errorText = CreateText("ErrorText", _errorBanner.transform, new Vector2(16f, 4f), new Vector2(-16f, -4f),
                 17, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
@@ -315,6 +316,15 @@ namespace KakaoMobility.City
                 _fleetSummaryText.text = "No valid replay loaded.\nVerify schema_version, city_config_hash, and JSONL integrity.";
             if (_incentiveLogText != null)
                 _incentiveLogText.text = "Unavailable (replay load failed).";
+            if (_catalogSummaryText != null)
+                _catalogSummaryText.text = "Catalog: replay load failed.";
+            for (int i = 0; i < 9; i++)
+            {
+                if (_zoneCellBg[i] != null)
+                    _zoneCellBg[i].color = new Color(0.15f, 0.22f, 0.32f, 0.9f);
+                if (_zoneCellText[i] != null)
+                    _zoneCellText[i].text = $"{CanonicalZones[i]}\n--";
+            }
             if (_playbackStatusText != null)
                 _playbackStatusText.text = "ERROR | 0/0";
         }
