@@ -37,7 +37,7 @@ namespace KakaoMobility.City
         public bool autoPlayOnStart = true;
         public float playbackSpeed = 1.0f;
         public float roadBaseY = 0f;
-        public int maxDynamicPassengerPool = 60;
+        public int maxDynamicPassengerPool = 300;
 
         [Header("Scene References")]
         public SimulationHUD hud;
@@ -53,6 +53,7 @@ namespace KakaoMobility.City
         public int SelectedCatalogIndex { get; private set; } = -1;
         public string CurrentScenarioName { get; private set; } = string.Empty;
         public string CurrentPolicyName { get; private set; } = string.Empty;
+        public int CurrentFleetSize { get; private set; } = 10;
         public CameraViewMode CurrentCameraMode { get; private set; } = CameraViewMode.Overview;
         public string FollowedTaxiId { get; private set; } = "taxi_01";
 
@@ -239,6 +240,7 @@ namespace KakaoMobility.City
             SelectedCatalogIndex = index;
             CurrentScenarioName = entry.scenario ?? string.Empty;
             CurrentPolicyName = entry.policy ?? string.Empty;
+            CurrentFleetSize = entry.numTaxis > 0 ? entry.numTaxis : CurrentFleetSize;
 
             string resolvedPath = ResolveCatalogEntryPath(entry.path);
             if (!LoadReplayFile(resolvedPath))
@@ -247,13 +249,36 @@ namespace KakaoMobility.City
             SelectedCatalogIndex = index;
             CurrentScenarioName = entry.scenario ?? CurrentScenarioName;
             CurrentPolicyName = entry.policy ?? CurrentPolicyName;
+            CurrentFleetSize = entry.numTaxis > 0 ? entry.numTaxis : CurrentFleetSize;
             IsPlaying = startPlaying;
             ApplyFrameImmediate(0);
             return true;
         }
 
-        public bool SelectByScenarioAndPolicy(string scenario, string policy)
+        public bool SelectByFleetScenarioPolicy(int numTaxis, string scenario, string policy)
         {
+            // 1. Exact (fleet, scenario, policy)
+            for (int i = 0; i < _catalogEntries.Count; i++)
+            {
+                if (_catalogEntries[i].numTaxis == numTaxis &&
+                    string.Equals(_catalogEntries[i].scenario, scenario, StringComparison.Ordinal) &&
+                    string.Equals(_catalogEntries[i].policy, policy, StringComparison.Ordinal))
+                {
+                    return SelectCatalogEntry(i, startPlaying: true);
+                }
+            }
+
+            // 2. Fallback: exact (fleet, scenario)
+            for (int i = 0; i < _catalogEntries.Count; i++)
+            {
+                if (_catalogEntries[i].numTaxis == numTaxis &&
+                    string.Equals(_catalogEntries[i].scenario, scenario, StringComparison.Ordinal))
+                {
+                    return SelectCatalogEntry(i, startPlaying: true);
+                }
+            }
+
+            // 3. Fallback: exact (scenario, policy) across any fleet
             for (int i = 0; i < _catalogEntries.Count; i++)
             {
                 if (string.Equals(_catalogEntries[i].scenario, scenario, StringComparison.Ordinal) &&
@@ -263,10 +288,34 @@ namespace KakaoMobility.City
                 }
             }
 
-            // Fallback: match scenario or policy alone if exact pair not found
+            // 4. Fallback: scenario alone
             for (int i = 0; i < _catalogEntries.Count; i++)
             {
                 if (string.Equals(_catalogEntries[i].scenario, scenario, StringComparison.Ordinal))
+                    return SelectCatalogEntry(i, startPlaying: true);
+            }
+            return false;
+        }
+
+        public bool SelectByScenarioAndPolicy(string scenario, string policy)
+        {
+            return SelectByFleetScenarioPolicy(CurrentFleetSize, scenario, policy);
+        }
+
+        public bool SelectFleetSize(int numTaxis)
+        {
+            string targetScenario = !string.IsNullOrEmpty(CurrentScenarioName)
+                ? CurrentScenarioName
+                : "concentrated_demand";
+            string targetPolicy = !string.IsNullOrEmpty(CurrentPolicyName)
+                ? CurrentPolicyName
+                : "D_rl_value_dispatch";
+            if (SelectByFleetScenarioPolicy(numTaxis, targetScenario, targetPolicy))
+                return true;
+
+            for (int i = 0; i < _catalogEntries.Count; i++)
+            {
+                if (_catalogEntries[i].numTaxis == numTaxis)
                     return SelectCatalogEntry(i, startPlaying: true);
             }
             return false;
@@ -437,6 +486,8 @@ namespace KakaoMobility.City
                 SyncScenarioAndCatalogFromPath(resolved, LoadedLog.Header);
 
                 EnsureVehiclesForReplay(LoadedLog);
+                if (_activeTaxiCount > 0)
+                    CurrentFleetSize = _activeTaxiCount;
                 EnsurePassengerPoolForReplay(LoadedLog);
                 BuildCumulativeStats(LoadedLog);
 
@@ -483,6 +534,7 @@ namespace KakaoMobility.City
                     SelectedCatalogIndex = i;
                     CurrentScenarioName = e.scenario ?? string.Empty;
                     CurrentPolicyName = e.policy ?? CurrentPolicyName;
+                    if (e.numTaxis > 0) CurrentFleetSize = e.numTaxis;
                     return;
                 }
             }

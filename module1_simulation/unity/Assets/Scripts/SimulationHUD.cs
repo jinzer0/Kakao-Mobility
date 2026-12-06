@@ -35,6 +35,7 @@ namespace KakaoMobility.City
         private readonly List<string> _recentIncentives = new();
         private Font _uiFont;
 
+        private readonly Dictionary<int, Image> _fleetButtonBg = new();
         private readonly Dictionary<string, Image> _policyButtonBg = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Image> _scenarioButtonBg = new(StringComparer.Ordinal);
         private readonly Dictionary<CameraViewMode, Image> _cameraButtonBg = new();
@@ -207,55 +208,67 @@ namespace KakaoMobility.City
 
             Text title = CreateText("DemoCtrlTitle", panel.transform, Vector2.zero, Vector2.zero,
                 14, TextAnchor.MiddleLeft, new Color(0.40f, 0.85f, 1.0f), FontStyle.Bold);
-            title.rectTransform.anchorMin = new Vector2(0f, 0.88f);
+            title.rectTransform.anchorMin = new Vector2(0f, 0.90f);
             title.rectTransform.anchorMax = new Vector2(1f, 0.99f);
             title.rectTransform.offsetMin = new Vector2(14f, 0f);
             title.rectTransform.offsetMax = new Vector2(-14f, 0f);
-            title.text = "POLICY & SCENARIO DEMO SWITCHER";
+            title.text = "FLEET, POLICY & SCENARIO SWITCHER";
+
+            // Fleet scale switcher row (10 / 20 / 30 taxis)
+            _fleetButtonBg.Clear();
+            _fleetButtonBg[10] = CreateButton("BtnFleet10", panel.transform,
+                new Vector2(0.03f, 0.76f), new Vector2(0.34f, 0.88f),
+                "10 Taxis (~100)", 11, () => controller?.SelectFleetSize(10)).bg;
+            _fleetButtonBg[20] = CreateButton("BtnFleet20", panel.transform,
+                new Vector2(0.35f, 0.76f), new Vector2(0.66f, 0.88f),
+                "20 Taxis (~300)", 11, () => controller?.SelectFleetSize(20)).bg;
+            _fleetButtonBg[30] = CreateButton("BtnFleet30", panel.transform,
+                new Vector2(0.67f, 0.76f), new Vector2(0.97f, 0.88f),
+                "30 Taxis (~600)", 11, () => controller?.SelectFleetSize(30)).bg;
 
             // Policy switcher row
             _policyButtonBg.Clear();
             _policyButtonBg["D_rl_value_dispatch"] = CreateButton("BtnPolicyD", panel.transform,
-                new Vector2(0.03f, 0.72f), new Vector2(0.34f, 0.86f),
-                "Policy D (RL v2)", 12, () => controller?.SelectPolicy("D_rl_value_dispatch")).bg;
+                new Vector2(0.03f, 0.62f), new Vector2(0.34f, 0.74f),
+                "Policy D (RL v2)", 11, () => controller?.SelectPolicy("D_rl_value_dispatch")).bg;
             _policyButtonBg["C_dynamic_incentive"] = CreateButton("BtnPolicyC", panel.transform,
-                new Vector2(0.35f, 0.72f), new Vector2(0.66f, 0.86f),
-                "Policy C (Incentive)", 12, () => controller?.SelectPolicy("C_dynamic_incentive")).bg;
+                new Vector2(0.35f, 0.62f), new Vector2(0.66f, 0.74f),
+                "Policy C (Incentive)", 11, () => controller?.SelectPolicy("C_dynamic_incentive")).bg;
             _policyButtonBg["A_baseline"] = CreateButton("BtnPolicyA", panel.transform,
-                new Vector2(0.67f, 0.72f), new Vector2(0.97f, 0.86f),
-                "Policy A (Baseline)", 12, () => controller?.SelectPolicy("A_baseline")).bg;
+                new Vector2(0.67f, 0.62f), new Vector2(0.97f, 0.74f),
+                "Policy A (Baseline)", 11, () => controller?.SelectPolicy("A_baseline")).bg;
 
             // Scenario switcher row
             _scenarioButtonBg.Clear();
             _scenarioButtonBg["concentrated_demand"] = CreateButton("BtnScenConc", panel.transform,
-                new Vector2(0.03f, 0.55f), new Vector2(0.32f, 0.69f),
+                new Vector2(0.03f, 0.48f), new Vector2(0.32f, 0.60f),
                 "Concentrated Peak", 11, () => controller?.SelectScenario("concentrated_demand")).bg;
             _scenarioButtonBg["normal"] = CreateButton("BtnScenNorm", panel.transform,
-                new Vector2(0.33f, 0.55f), new Vector2(0.53f, 0.69f),
-                "Normal", 12, () => controller?.SelectScenario("normal")).bg;
+                new Vector2(0.33f, 0.48f), new Vector2(0.53f, 0.60f),
+                "Normal", 11, () => controller?.SelectScenario("normal")).bg;
             _scenarioButtonBg["rain"] = CreateButton("BtnScenRain", panel.transform,
-                new Vector2(0.54f, 0.55f), new Vector2(0.74f, 0.69f),
-                "Rain", 12, () => controller?.SelectScenario("rain")).bg;
+                new Vector2(0.54f, 0.48f), new Vector2(0.74f, 0.60f),
+                "Rain", 11, () => controller?.SelectScenario("rain")).bg;
             _scenarioButtonBg["obstacle"] = CreateButton("BtnScenObs", panel.transform,
-                new Vector2(0.75f, 0.55f), new Vector2(0.97f, 0.69f),
-                "Obstacle", 12, () => controller?.SelectScenario("obstacle")).bg;
+                new Vector2(0.75f, 0.48f), new Vector2(0.97f, 0.60f),
+                "Obstacle", 11, () => controller?.SelectScenario("obstacle")).bg;
 
             // Camera view toggle row
             _cameraButtonBg.Clear();
             _cameraButtonBg[CameraViewMode.Overview] = CreateButton("BtnCamOverview", panel.transform,
-                new Vector2(0.03f, 0.38f), new Vector2(0.33f, 0.52f),
-                "Cam: Overview", 12, () => controller?.SetCameraMode(CameraViewMode.Overview)).bg;
+                new Vector2(0.03f, 0.34f), new Vector2(0.33f, 0.46f),
+                "Cam: Overview", 11, () => controller?.SetCameraMode(CameraViewMode.Overview)).bg;
             _cameraButtonBg[CameraViewMode.FollowTaxi] = CreateButton("BtnCamFollow", panel.transform,
-                new Vector2(0.34f, 0.38f), new Vector2(0.66f, 0.52f),
-                "Cam: Follow Taxi", 12, () => controller?.SetCameraMode(CameraViewMode.FollowTaxi)).bg;
+                new Vector2(0.34f, 0.34f), new Vector2(0.66f, 0.46f),
+                "Cam: Follow Taxi", 11, () => controller?.SetCameraMode(CameraViewMode.FollowTaxi)).bg;
             _cameraButtonBg[CameraViewMode.Street] = CreateButton("BtnCamStreet", panel.transform,
-                new Vector2(0.67f, 0.38f), new Vector2(0.97f, 0.52f),
-                "Cam: Street", 12, () => controller?.SetCameraMode(CameraViewMode.Street)).bg;
+                new Vector2(0.67f, 0.34f), new Vector2(0.97f, 0.46f),
+                "Cam: Street", 11, () => controller?.SetCameraMode(CameraViewMode.Street)).bg;
 
             _catalogSummaryText = CreateText("CatalogSummary", panel.transform, Vector2.zero, Vector2.zero,
-                13, TextAnchor.UpperLeft, new Color(0.88f, 0.92f, 0.97f), FontStyle.Normal);
+                12, TextAnchor.UpperLeft, new Color(0.88f, 0.92f, 0.97f), FontStyle.Normal);
             _catalogSummaryText.rectTransform.anchorMin = new Vector2(0.03f, 0.03f);
-            _catalogSummaryText.rectTransform.anchorMax = new Vector2(0.97f, 0.35f);
+            _catalogSummaryText.rectTransform.anchorMax = new Vector2(0.97f, 0.32f);
             _catalogSummaryText.rectTransform.offsetMin = new Vector2(4f, 2f);
             _catalogSummaryText.rectTransform.offsetMax = new Vector2(-4f, -2f);
             _catalogSummaryText.text = "Catalog: standby";
@@ -492,6 +505,12 @@ namespace KakaoMobility.City
 
         private void UpdateButtonHighlights(string activePolicy, float activeSpeed)
         {
+            int activeFleet = controller != null ? controller.CurrentFleetSize : 10;
+            foreach (var kv in _fleetButtonBg)
+            {
+                kv.Value.color = kv.Key == activeFleet ? BtnActiveColor : BtnDefaultColor;
+            }
+
             foreach (var kv in _policyButtonBg)
             {
                 bool active = string.Equals(kv.Key, activePolicy, StringComparison.Ordinal);
