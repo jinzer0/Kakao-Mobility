@@ -166,7 +166,6 @@ def generate_demo_replays(
                 replay_output_path=replay_path,
                 history_builder=hist_builder,
                 value_network=rl_net if pol == "D_rl_value_dispatch" else None,
-                device=device,
             )
             k = res.kpis
             is_default = scen_name == "concentrated_demand" and pol == "D_rl_value_dispatch"
