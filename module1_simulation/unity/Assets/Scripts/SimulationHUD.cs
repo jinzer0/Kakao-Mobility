@@ -31,6 +31,7 @@ namespace KakaoMobility.City
         private bool _suppressSliderCallback;
 
         private readonly Image[] _zoneCellBg = new Image[9];
+        private readonly Text[] _zoneCellHeaderText = new Text[9];
         private readonly Text[] _zoneCellText = new Text[9];
         private readonly List<string> _recentIncentives = new();
         private Font _uiFont;
@@ -113,8 +114,8 @@ namespace KakaoMobility.City
 
         private void BuildErrorBanner(Transform parent)
         {
-            // Keep cleanly between LeftFleetPanel (396px = 0.206) and RightZonePanel (1488px = 0.775) and below TopHeaderBar
-            _errorBanner = CreatePanel("ErrorBanner", parent, new Vector2(0.216f, 0.855f), new Vector2(0.764f, 0.935f),
+            // Keep cleanly between LeftFleetPanel (396px = 0.206) and RightZonePanel (1464px = 0.762) and below TopHeaderBar
+            _errorBanner = CreatePanel("ErrorBanner", parent, new Vector2(0.216f, 0.855f), new Vector2(0.748f, 0.935f),
                 Vector2.zero, Vector2.zero, new Color(0.75f, 0.12f, 0.12f, 0.95f));
             _errorText = CreateText("ErrorText", _errorBanner.transform, new Vector2(16f, 4f), new Vector2(-16f, -4f),
                 17, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
@@ -159,16 +160,27 @@ namespace KakaoMobility.City
 
         private void BuildRightZoneMatrix(Transform parent)
         {
-            GameObject panel = CreatePanel("RightZonePanel", parent, new Vector2(1f, 0.46f), new Vector2(1f, 0.935f),
-                new Vector2(-432f, 0f), new Vector2(-16f, 0f), new Color(0.05f, 0.08f, 0.13f, 0.84f));
+            GameObject panel = CreatePanel("RightZonePanel", parent, new Vector2(1f, 0.455f), new Vector2(1f, 0.935f),
+                new Vector2(-456f, 0f), new Vector2(-16f, 0f), new Color(0.05f, 0.08f, 0.13f, 0.88f));
 
             Text title = CreateText("ZoneTitle", panel.transform, Vector2.zero, Vector2.zero,
-                15, TextAnchor.MiddleLeft, new Color(0.40f, 0.85f, 1.0f), FontStyle.Bold);
-            title.rectTransform.anchorMin = new Vector2(0f, 0.90f);
-            title.rectTransform.anchorMax = new Vector2(1f, 1f);
+                14, TextAnchor.MiddleLeft, new Color(0.40f, 0.85f, 1.0f), FontStyle.Bold);
+            title.rectTransform.anchorMin = new Vector2(0f, 0.925f);
+            title.rectTransform.anchorMax = new Vector2(1f, 0.99f);
             title.rectTransform.offsetMin = new Vector2(14f, 0f);
-            title.rectTransform.offsetMax = new Vector2(-14f, -4f);
-            title.text = "3x3 ZONE DEMAND / SUPPLY / INCENTIVE";
+            title.rectTransform.offsetMax = new Vector2(-14f, 0f);
+            title.text = "3x3 ZONE FORECAST & SHORTAGE MAP";
+
+            // Self-explanatory legend strip for first-time demo viewers
+            GameObject legendBar = CreatePanel("ZoneLegendBar", panel.transform,
+                new Vector2(0.025f, 0.835f), new Vector2(0.975f, 0.920f),
+                Vector2.zero, Vector2.zero, new Color(0.09f, 0.13f, 0.20f, 0.95f));
+            Text legendText = CreateText("ZoneLegendText", legendBar.transform,
+                new Vector2(8f, 2f), new Vector2(-8f, -2f), 11, TextAnchor.MiddleLeft,
+                new Color(0.84f, 0.90f, 0.96f), FontStyle.Normal);
+            legendText.text =
+                "Color: [Blue] Balanced   [Amber] Busy   [Red] Shortage (Surge)\n" +
+                "Dmd: 30m GRU Calls | Sup: Taxis (Idle) | Bonus: Reposition Incentive";
 
             // Render row 2 at top, row 0 at bottom to match North (+Z) up
             for (int r = 0; r < 3; r++)
@@ -176,10 +188,10 @@ namespace KakaoMobility.City
                 for (int c = 0; c < 3; c++)
                 {
                     int idx = r * 3 + c;
-                    float xMin = 0.03f + c * 0.315f;
-                    float xMax = xMin + 0.305f;
-                    float yMin = 0.04f + r * 0.285f;
-                    float yMax = yMin + 0.27f;
+                    float xMin = 0.025f + c * 0.320f;
+                    float xMax = xMin + 0.310f;
+                    float yMin = 0.025f + r * 0.268f;
+                    float yMax = yMin + 0.256f;
 
                     var cellGo = new GameObject($"ZoneCell_{r}_{c}");
                     cellGo.transform.SetParent(panel.transform, false);
@@ -190,12 +202,26 @@ namespace KakaoMobility.City
                     rt.offsetMax = Vector2.zero;
 
                     var img = cellGo.AddComponent<Image>();
-                    img.color = new Color(0.15f, 0.22f, 0.32f, 0.9f);
+                    img.color = new Color(0.11f, 0.28f, 0.40f, 0.94f);
                     _zoneCellBg[idx] = img;
 
+                    // Top header bar inside each zone card
+                    GameObject cardHeader = CreatePanel("CardHeader", cellGo.transform,
+                        new Vector2(0f, 0.72f), new Vector2(1f, 1f),
+                        Vector2.zero, Vector2.zero, new Color(0f, 0f, 0f, 0.28f));
+                    Text headerText = CreateText($"ZoneHeader_{r}_{c}", cardHeader.transform,
+                        new Vector2(6f, 0f), new Vector2(-6f, 0f), 12, TextAnchor.MiddleLeft,
+                        Color.white, FontStyle.Bold);
+                    headerText.text = $"Zone {CanonicalZones[idx]}  [OK]";
+                    _zoneCellHeaderText[idx] = headerText;
+
+                    // Body metrics inside each zone card
                     Text cellText = CreateText($"ZoneText_{r}_{c}", cellGo.transform,
-                        new Vector2(6f, 4f), new Vector2(-6f, -4f), 12, TextAnchor.MiddleLeft, Color.white, FontStyle.Normal);
-                    cellText.text = $"{CanonicalZones[idx]}\nD:0.0 S:0.0\nIdle:0 P:0.0\nBonus:0";
+                        new Vector2(7f, 4f), new Vector2(-5f, -2f), 11, TextAnchor.UpperLeft,
+                        new Color(0.95f, 0.97f, 1.0f), FontStyle.Normal);
+                    cellText.rectTransform.anchorMin = new Vector2(0f, 0f);
+                    cellText.rectTransform.anchorMax = new Vector2(1f, 0.71f);
+                    cellText.text = "Dmd: 0.0 calls\nSup: 0.0 (Idle 0)\nRatio: 0.0\nBonus: --";
                     _zoneCellText[idx] = cellText;
                 }
             }
@@ -204,7 +230,7 @@ namespace KakaoMobility.City
         private void BuildRightControlPanel(Transform parent)
         {
             GameObject panel = CreatePanel("RightControlPanel", parent, new Vector2(1f, 0.105f), new Vector2(1f, 0.445f),
-                new Vector2(-432f, 0f), new Vector2(-16f, 0f), new Color(0.05f, 0.08f, 0.13f, 0.86f));
+                new Vector2(-456f, 0f), new Vector2(-16f, 0f), new Color(0.05f, 0.08f, 0.13f, 0.88f));
 
             Text title = CreateText("DemoCtrlTitle", panel.transform, Vector2.zero, Vector2.zero,
                 14, TextAnchor.MiddleLeft, new Color(0.40f, 0.85f, 1.0f), FontStyle.Bold);
@@ -335,8 +361,10 @@ namespace KakaoMobility.City
             {
                 if (_zoneCellBg[i] != null)
                     _zoneCellBg[i].color = new Color(0.15f, 0.22f, 0.32f, 0.9f);
+                if (_zoneCellHeaderText[i] != null)
+                    _zoneCellHeaderText[i].text = $"Zone {CanonicalZones[i]}  [--]";
                 if (_zoneCellText[i] != null)
-                    _zoneCellText[i].text = $"{CanonicalZones[i]}\n--";
+                    _zoneCellText[i].text = "--";
             }
             if (_playbackStatusText != null)
                 _playbackStatusText.text = "ERROR | 0/0";
@@ -491,14 +519,44 @@ namespace KakaoMobility.City
                 string zid = CanonicalZones[i];
                 if (map.TryGetValue(zid, out ZoneHudReplayState z))
                 {
-                    float norm = Mathf.Clamp01(z.pressureScore / 15f);
-                    _zoneCellBg[i].color = Color.Lerp(
-                        new Color(0.12f, 0.30f, 0.42f, 0.92f),
-                        new Color(0.82f, 0.22f, 0.16f, 0.95f),
-                        norm);
+                    Color lowCol = new Color(0.10f, 0.30f, 0.44f, 0.94f);
+                    Color midCol = new Color(0.58f, 0.36f, 0.09f, 0.95f);
+                    Color highCol = new Color(0.68f, 0.15f, 0.16f, 0.96f);
+
+                    string badge;
+                    Color bg;
+                    if (z.pressureScore >= 10f)
+                    {
+                        badge = "SURGE";
+                        float t = Mathf.Clamp01((z.pressureScore - 10f) / 15f);
+                        bg = Color.Lerp(midCol, highCol, 0.55f + 0.45f * t);
+                    }
+                    else if (z.pressureScore >= 4f)
+                    {
+                        badge = "BUSY";
+                        float t = Mathf.Clamp01((z.pressureScore - 4f) / 6f);
+                        bg = Color.Lerp(lowCol, midCol, 0.45f + 0.55f * t);
+                    }
+                    else
+                    {
+                        badge = "OK";
+                        bg = lowCol;
+                    }
+
+                    _zoneCellBg[i].color = bg;
+                    if (_zoneCellHeaderText[i] != null)
+                    {
+                        _zoneCellHeaderText[i].text = $"Zone {zid}  [{badge}]";
+                    }
+
+                    string bonusStr = z.incentiveBonus >= 1f
+                        ? $"+{z.incentiveBonus:N0} pts"
+                        : "--";
                     _zoneCellText[i].text =
-                        $"{zid}\nD:{z.predictedDemand30m:F1} S:{z.estimatedSupply30m:F1}\n" +
-                        $"Idle:{z.idleTaxis} P:{z.pressureScore:F2}\nBonus:{z.incentiveBonus:N0}";
+                        $"Dmd: {z.predictedDemand30m:F1} calls\n" +
+                        $"Sup: {z.estimatedSupply30m:F1} (Idle {z.idleTaxis})\n" +
+                        $"Ratio: {z.pressureScore:F1}x\n" +
+                        $"Bonus: {bonusStr}";
                 }
             }
         }
