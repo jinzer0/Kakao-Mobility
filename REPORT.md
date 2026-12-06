@@ -287,3 +287,15 @@ v1(`48`시드 / `51,737`전이 / 초기 TD)에서 v2(`96`시드 / `170,524`전�
 | 대표 Replay (집중·Policy B) | `outputs/nyc_real/experiments/replays/concentrated_demand_B_reposition_zero_bonus_s101.jsonl` | `bdd504d6ade17bb664a9bd95cb8fab2215d4ed0243f53a34a4d54e3ae3724bb4` |
 | 대표 Replay (집중·Policy C) | `outputs/nyc_real/experiments/replays/concentrated_demand_C_dynamic_incentive_s101.jsonl` | `30c7e34007707d6eb1c3d1a56db9827105746fb01f87007f86e18abad1653a13` |
 | 대표 Replay (우천·Policy C) | `outputs/nyc_real/experiments/replays/rain_C_dynamic_incentive_s101.jsonl` | `471a54333bc68f340aed26311f0f2952b0dc551e29c8dbc4e9dde16866468da` |
+
+---
+
+## 10. 후속 탐색 실험 요약 (Policy D v2 확정 근거)
+
+최종 기준선 **Policy D v2**를 채택하기 전 두 가지 확장 실험을 추가 검증했으나, 종합 균형 측면에서 기존 **Policy D v2** 채택을 유지했다:
+
+1. **D v2.1 — 52주 학습 기간 및 롤아웃 노출량 2배 확대 (Dev 180셀 × 5모델 = 900회)** — 상세: [docs/research/DV21_ROLLOUT_EXPOSURE.md](docs/research/DV21_ROLLOUT_EXPOSURE.md)
+   - 기존 D v2(평균 대기 `127.11s`, 미탑승률 `13.16%`, 인센티브 `10,914`, 완료 `13,263건`) 대비 52주·1,920 에피소드·우선 표집·저학습률 파인튜닝 4개 실험군 모두 미탑승률(`13.40~13.61%`), 공차율(`47.69~48.55%`), 인센티브(`13,665~17,171`, `+25~57%`)가 악화되고 완료 건수도 감소(`13,200~13,247건`)했다.
+   - 이에 따라 52주 확장·파인튜닝 후보는 기각하고 기존 Policy D v2를 최종 모델로 유지했다.
+2. **Graph A2C + LP (Policy F) 및 공유 DQN (Policy G) 재배치 벤치마크 (1,200회)** — 상세: [docs/research/NYC_REPOSITION_FG_BENCHMARK.md](docs/research/NYC_REPOSITION_FG_BENCHMARK.md)
+   - Policy D v2의 매칭 가치망을 고정하고 재배치 정책만 별도 학습한 결과, **Policy G(공유 DQN)**가 60개 기본 조건에서 D v2와 동일한 완료 건수(`74.80건`)를 유지하며 인센티브를 **`-37.3%` 절감**(`9,132 → 5,722`, 공차율 `+1.05%p`, 평균 대기 `+0.90s`)해 향후 비용 최적화 방향의 유망 후보로 기록하고, 본 레포지토리의 공식 기준 정책은 **Policy D v2**로 유지한다.
