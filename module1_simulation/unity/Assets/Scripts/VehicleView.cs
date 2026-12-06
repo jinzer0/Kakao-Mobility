@@ -17,6 +17,7 @@ namespace KakaoMobility.City
         public float currentSpeedMps;
         public float currentWheelSpinDps;
         public float roadBaseY;
+        public float rightLaneOffsetM = 3.5f;
 
         [Header("Visual Indicators")]
         public Renderer statusIndicatorRenderer;
@@ -149,7 +150,7 @@ namespace KakaoMobility.City
             if (roleChanged)
                 ApplyVisualSettings();
 
-            _targetPosition = new Vector3(state.xM, roadBaseY + state.yM, state.zM);
+            _targetPosition = ComputeVisualPosition(state.xM, state.yM, state.zM, state.yawDeg, state.speedMps);
             _targetRotation = Quaternion.Euler(0f, state.yawDeg, 0f);
 
             if (immediate)
@@ -177,8 +178,9 @@ namespace KakaoMobility.City
             }
 
             float t = Mathf.Clamp01(alpha);
-            Vector3 p0 = new Vector3(from.xM, roadBaseY + from.yM, from.zM);
-            Vector3 p1 = new Vector3(to.xM, roadBaseY + to.yM, to.zM);
+            float interpSpeed = Mathf.Lerp(from.speedMps, to.speedMps, t);
+            Vector3 p0 = ComputeVisualPosition(from.xM, from.yM, from.zM, from.yawDeg, from.speedMps);
+            Vector3 p1 = ComputeVisualPosition(to.xM, to.yM, to.zM, to.yawDeg, to.speedMps);
             Quaternion r0 = Quaternion.Euler(0f, from.yawDeg, 0f);
             Quaternion r1 = Quaternion.Euler(0f, to.yawDeg, 0f);
 
@@ -188,12 +190,39 @@ namespace KakaoMobility.City
 
             var active = t < 0.5f ? from : to;
             currentStatus = active.status;
-            currentSpeedMps = Mathf.Lerp(from.speedMps, to.speedMps, t);
+            currentSpeedMps = interpSpeed;
             currentWheelSpinDps = Mathf.Lerp(from.wheelSpinDps, to.wheelSpinDps, t);
 
             RecordTrailPoint(_targetPosition);
             UpdateWheelAnimation(Time.deltaTime);
             UpdateStatusColor();
+        }
+
+        private Vector3 ComputeVisualPosition(float xM, float yM, float zM, float yawDeg, float speedMps)
+        {
+            Quaternion rot = Quaternion.Euler(0f, yawDeg, 0f);
+            Vector3 forward = rot * Vector3.forward;
+            Vector3 right = rot * Vector3.right;
+            Vector3 basePos = new Vector3(xM, roadBaseY + yM, zM);
+
+            // Right-hand traffic lane offset (road is 16m wide: +-8m; +3.5m centers vehicles in right lane)
+            Vector3 pos = basePos + right * rightLaneOffsetM;
+
+            // Keep vehicles stopped at red-light stop lines (8m from intersection center) cleanly behind the crosswalk
+            if (speedMps < 1.5f)
+            {
+                float nearestIxX = Mathf.Round(xM / 100f) * 100f;
+                float nearestIxZ = Mathf.Round(zM / 100f) * 100f;
+                Vector3 toIx = new Vector3(nearestIxX - xM, 0f, nearestIxZ - zM);
+                float distToIx = toIx.magnitude;
+                if (distToIx >= 4.0f && distToIx <= 12.0f && Vector3.Dot(toIx.normalized, forward) > 0.5f)
+                {
+                    float stopFactor = 1f - Mathf.Clamp01(speedMps / 1.5f);
+                    pos -= forward * (3.2f * stopFactor);
+                }
+            }
+
+            return pos;
         }
 
         public void StopWheelAnimation()

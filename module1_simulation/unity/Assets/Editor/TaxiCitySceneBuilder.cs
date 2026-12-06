@@ -135,7 +135,54 @@ namespace KakaoMobility.Editor
             // Aligned with configs/city.yaml unity_map.prefab_offset_m: [250.0, 0.0, 200.0]
             inst.transform.position = new Vector3(250f, 0f, 200f);
             inst.transform.rotation = Quaternion.identity;
+            ClearBuildingsOnLogicalRoads(inst);
             return inst;
+        }
+
+        private static void ClearBuildingsOnLogicalRoads(GameObject streetMainRoot)
+        {
+            if (streetMainRoot == null) return;
+
+            float[] roadCenters = { 0f, 100f, 200f, 300f };
+            const float corridorHalfWidth = 11.5f; // 8m asphalt + 3.5m sidewalk/clearance
+            const float gridMin = -12f;
+            const float gridMax = 312f;
+
+            int hiddenCount = 0;
+            foreach (Renderer r in streetMainRoot.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue;
+                Bounds b = r.bounds;
+                // Only filter elevated structures/buildings/trees above road deck
+                if (b.max.y <= 0.5f) continue;
+
+                // Must overlap the 3x3 logical city footprint
+                if (b.max.x < gridMin || b.min.x > gridMax || b.max.z < gridMin || b.min.z > gridMax)
+                    continue;
+
+                bool overlapsRoad = false;
+                for (int i = 0; i < roadCenters.Length; i++)
+                {
+                    float rc = roadCenters[i];
+                    if (b.min.x < rc + corridorHalfWidth && b.max.x > rc - corridorHalfWidth)
+                    {
+                        overlapsRoad = true;
+                        break;
+                    }
+                    if (b.min.z < rc + corridorHalfWidth && b.max.z > rc - corridorHalfWidth)
+                    {
+                        overlapsRoad = true;
+                        break;
+                    }
+                }
+
+                if (overlapsRoad)
+                {
+                    r.enabled = false;
+                    hiddenCount++;
+                }
+            }
+            Debug.Log($"[TaxiCitySceneBuilder] Cleared {hiddenCount} street_main_1 renderers overlapping 3x3 road corridors.");
         }
 
         private static float DetectRoadBaseY(GameObject mapInst)

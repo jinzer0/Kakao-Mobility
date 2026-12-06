@@ -74,7 +74,9 @@ namespace KakaoMobility.City
 
             bool visible = true;
             bool showHumanoidBody = true;
-            Vector3 targetPos = new Vector3(state.xM, roadBaseY + state.yM, state.zM);
+            Vector3 rawPos = new Vector3(state.xM, roadBaseY + state.yM, state.zM);
+            Vector3 targetPos = rawPos;
+            Quaternion targetRot = transform.rotation;
 
             switch (state.status)
             {
@@ -82,6 +84,7 @@ namespace KakaoMobility.City
                 case "assigned":
                     visible = true;
                     showHumanoidBody = true;
+                    targetPos = SnapToSidewalk(rawPos, out targetRot);
                     break;
                 case "onboard":
                     visible = true;
@@ -90,12 +93,12 @@ namespace KakaoMobility.City
                     if (attachedVehicle != null)
                         targetPos = attachedVehicle.position + new Vector3(0f, 0.35f, 0f);
                     else
-                        targetPos += new Vector3(0f, 0.35f, 0f);
+                        targetPos = rawPos + new Vector3(0f, 0.35f, 0f);
                     break;
                 case "completed":
                     visible = true;
                     showHumanoidBody = true;
-                    targetPos = new Vector3(state.xM, roadBaseY + state.yM, state.zM);
+                    targetPos = SnapToSidewalk(rawPos, out targetRot);
                     break;
                 case "cancelled":
                     visible = false;
@@ -104,7 +107,7 @@ namespace KakaoMobility.City
             }
 
             gameObject.SetActive(visible);
-            transform.position = targetPos;
+            transform.SetPositionAndRotation(targetPos, targetRot);
 
             if (humanoidVisualRoot != null)
             {
@@ -127,12 +130,69 @@ namespace KakaoMobility.City
             assignedVehicleId = null;
             waitSeconds = 0f;
             gameObject.SetActive(true);
-            transform.position = standbyPosition;
+            Vector3 snapped = SnapToSidewalk(standbyPosition, out Quaternion rot);
+            transform.SetPositionAndRotation(snapped, rot);
             if (humanoidVisualRoot != null)
                 humanoidVisualRoot.gameObject.SetActive(true);
             if (rightArmPivot != null)
                 rightArmPivot.localRotation = Quaternion.Euler(0f, 0f, -8f);
             UpdateVisualColor();
+        }
+
+        /// <summary>
+        /// Pushes standing passengers off the 16m-wide asphalt road (+-8m around X/Z = 0,100,200,300)
+        /// onto the nearest sidewalk curb (+-9.4m) facing toward the street.
+        /// Pure display-only offset; does not mutate Python replay state.
+        /// </summary>
+        private Vector3 SnapToSidewalk(Vector3 rawPos, out Quaternion facingRoad)
+        {
+            const float curbOffset = 9.4f;
+            const float roadHalfClearance = 8.6f;
+
+            float rx = Mathf.Clamp(Mathf.Round(rawPos.x / 100f) * 100f, 0f, 300f);
+            float rz = Mathf.Clamp(Mathf.Round(rawPos.z / 100f) * 100f, 0f, 300f);
+            float dx = rawPos.x - rx;
+            float dz = rawPos.z - rz;
+
+            float outX = rawPos.x;
+            float outZ = rawPos.z;
+            Vector3 lookDir = Vector3.forward;
+
+            // Deterministic tiny spread so high-density crowds don't stack on one pixel
+            int h = (passengerId ?? gameObject.name).GetHashCode();
+            float jitterAlong = (((h & 0x1F) / 31f) - 0.5f) * 1.4f;
+            float jitterDepth = ((((h >> 5) & 0x0F) / 15f)) * 1.0f;
+
+            bool onXRoad = Mathf.Abs(dx) < roadHalfClearance;
+            bool onZRoad = Mathf.Abs(dz) < roadHalfClearance;
+
+            if (onXRoad)
+            {
+                float sideX = rx <= 0.1f ? 1f : (rx >= 299.9f ? -1f : (dx >= 0f ? 1f : -1f));
+                outX = rx + sideX * (curbOffset + jitterDepth);
+                lookDir = new Vector3(-sideX, 0f, 0f);
+                if (!onZRoad) outZ += jitterAlong;
+            }
+            if (onZRoad)
+            {
+                float sideZ = rz <= 0.1f ? 1f : (rz >= 299.9f ? -1f : (dz >= 0f ? 1f : -1f));
+                outZ = rz + sideZ * (curbOffset + jitterDepth);
+                if (!onXRoad)
+                {
+                    lookDir = new Vector3(0f, 0f, -sideZ);
+                    outX += jitterAlong;
+                }
+                else
+                {
+                    // Standing near a corner: face diagonally toward the intersection
+                    lookDir = (lookDir + new Vector3(0f, 0f, -sideZ)).normalized;
+                }
+            }
+
+            facingRoad = lookDir.sqrMagnitude > 0.001f
+                ? Quaternion.LookRotation(lookDir, Vector3.up)
+                : Quaternion.identity;
+            return new Vector3(outX, rawPos.y, outZ);
         }
 
         public void UpdateVisualColor()
