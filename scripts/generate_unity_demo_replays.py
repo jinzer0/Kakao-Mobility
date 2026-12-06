@@ -22,7 +22,7 @@ from common.protocols import ForecastBatch, ForecastProvider
 from common.spatial import CityConfig, compute_city_config_hash, load_city_config
 from common.storage import write_json
 from module3_prediction.predict import CheckpointForecastProvider
-from module4_dispatch.policies import DispatchConfig, load_dispatch_config, rl_policy_types
+from module4_dispatch.policies import DispatchConfig, load_dispatch_config
 from module4_dispatch.rl_value import load_value_checkpoint
 from module4_dispatch.runner import (
     PolicyName,
@@ -112,8 +112,6 @@ def generate_demo_replays(
         rl_net, rl_meta = load_value_checkpoint(
             rl_checkpoint_dir,
             expected_city_config_hash=city_hash,
-            expected_policy="D_rl_value_dispatch",
-            network_type=rl_policy_types("D_rl_value_dispatch")[1],
             device=device,
         )
         train_seeds = set(int(s) for s in rl_meta.get("train_seeds", []))
